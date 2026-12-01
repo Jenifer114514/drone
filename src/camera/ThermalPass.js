@@ -110,10 +110,19 @@ export class ThermalPass {
   /**
    * ワールドの静的オブジェクトを熱マスク用シーンに登録する。
    * （都市・地面。熱レベルは config の値）
+   *
+   * 注意：ここのジオメトリは Assets がキャッシュしている**本編と共有のもの**。
+   * dispose すると通常描画まで壊れるため、破棄は Assets 側（dispose）だけに任せる。
    */
   registerStatic(world) {
     const mat = new HeatMaterial(CONFIG.thermal.buildingHeat, 0x2a1a1a);
     this.coldMaterial = mat;
+    // 前回のマテリアルは専用インスタンスなので確実に解放する（ジオメトリは共有なので触らない）
+    const prev = this.staticMaterial;
+    if (prev && prev !== mat) prev.dispose();
+    this.staticMaterial = mat;
+    // 地面の熱マスクは専用ジオメトリ（起伏を焼き込むため複製する）
+    this.groundMaterial?.dispose?.();
 
     // マップの置物（InstancedMesh の配列）を、マテリアルだけ差し替えたクローンで登録する。
     // インスタンス行列を共有するのでメモリはほぼ増えない。
@@ -121,6 +130,7 @@ export class ThermalPass {
     this.staticMeshes = [];
     for (const source of list) {
       if (!source || !source.count) continue;
+      // 共有ジオメトリをそのまま使う（clone するとインスタンス数ぶんメモリを食う）
       const cold = new THREE.InstancedMesh(source.geometry, mat, source.count);
       cold.instanceMatrix = source.instanceMatrix;
       cold.instanceColor = null;
@@ -129,13 +139,22 @@ export class ThermalPass {
       this.staticMeshes.push(cold);
     }
 
-    const groundMat = new HeatMaterial(CONFIG.thermal.groundHeat, 0x101010);
-    const ground = new THREE.Mesh(world.ground.geometry, groundMat);
+    const groundMat = new HeatMaterial(CONFIG.thermal.groundHeat, 0x2a2a2a);
+    this.groundMaterial = groundMat;
+    // 地面は熱マスク用に**専用のジオメトリ**を持つ。
+    // （本編の ground は Assets キャッシュで共有しているため）
+    this.groundGeometry?.dispose?.();
+    const gg = world.ground.geometry.clone();
+    this.groundGeometry = gg;
+    const ground = new THREE.Mesh(gg, groundMat);
     ground.rotation.copy(world.ground.rotation);
     ground.position.copy(world.ground.position);
     ground.frustumCulled = false;
     this.coldScene.add(ground);
     this.staticMeshes.push(ground);
+
+    // 熱マスク用の地面は「うっすら暖かい」ので、遠景でも輪郭が読めるよう
+    // 地面の下に暗いフォグ用の板を置かない（余計なドローコールを増やさない）
   }
 
   /**
@@ -186,13 +205,26 @@ export class ThermalPass {
     return entries;
   }
 
-  /** マップ切り替え時に静的な熱マスクを破棄して登録し直せるようにする */
+  /**
+   * マップ切り替え時に静的な熱マスクを破棄して登録し直せるようにする。
+   *
+   * ★重要：ここで InstancedMesh を dispose してはいけない。
+   * registerStatic が使うジオメトリは Assets のキャッシュ（本編と共有）なので、
+   * dispose すると通常描画の建物・木まで描けなくなる。
+   * 専用ジオメトリ（地面のクローン）と専用マテリアルだけを解放する。
+   */
   clearStatic() {
     for (const m of this.staticMeshes ?? []) {
       this.coldScene.remove(m);
-      if (!m.isInstancedMesh) m.geometry?.dispose?.();
     }
     this.staticMeshes = [];
+    // 熱マスク専用の地面ジオメトリ／マテリアルはここで解放
+    this.groundGeometry?.dispose?.();
+    this.groundGeometry = null;
+    this.groundMaterial?.dispose?.();
+    this.groundMaterial = null;
+    this.staticMaterial?.dispose?.();
+    this.staticMaterial = null;
   }
 
   /** リスタート時に目標の熱源をすべて破棄する（メモリリーク防止） */
