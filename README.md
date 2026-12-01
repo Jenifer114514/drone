@@ -31,6 +31,18 @@ npm run preview # ビルド結果を確認
 npm test        # ヘッドレスのスモークテスト（508 項目）
 ```
 
+### 公開（GitHub Pages）
+
+`main` に push すると `.github/workflows/deploy.yml` が
+**テスト → ビルド → GitHub Pages へ配信**まで自動で行います（手動実行も可）。
+
+- 公開 URL: https://jenifer114514.github.io/drone/
+- **リポジトリ直下のソースをそのまま配信しないこと**。`index.html` は `/src/main.js` を読むため、
+  ビルド成果物（`dist/`）を配信する必要があります。
+- Pages の Source は **GitHub Actions** を選んでください（`gh` なら
+  `gh api -X POST repos/<owner>/<repo>/pages -f build_type=workflow`）。
+- `vite.config.js` の `base: './'` はサブパス（`/drone/`）配信のため必須です。
+
 依存は `three` のみ（ゲーム本体）。`vite` は dev サーバとビルドのためだけに使っています。
 
 ## 操作（タッチのみ）

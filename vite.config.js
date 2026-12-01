@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // GitHub Pages は https://<user>.github.io/<repo>/ で配信されるため、
+  // サブパスでもアセットを解決できるよう相対パスで出力する。
+  base: './',
   server: {
     host: '0.0.0.0',
     port: 5173,
