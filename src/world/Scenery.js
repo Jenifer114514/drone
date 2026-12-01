@@ -17,6 +17,9 @@ import * as THREE from 'three';
  */
 
 /** 形状ごとの基本ジオメトリ。原点は「底面の中心」に揃える（地面に置きやすい） */
+/** 境界球の中心（ワールド原点）。毎回 new しないための共有ベクトル */
+const _origin = new THREE.Vector3(0, 0, 0);
+
 const SHAPES = {
   box: () => {
     const g = new THREE.BoxGeometry(1, 1, 1);
@@ -135,6 +138,18 @@ export class Scenery {
 
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      // 視錐台カリング用の境界球を手動で設定する。
+      // InstancedMesh は既定で「原点中心・単位サイズ」の球を使ってしまい、
+      // 上空から見下ろすと**まだ画面内なのに丸ごとカリング**される（地形が消える原因）。
+      // 実際の配置範囲から球を作っておく。
+      const sphere = new THREE.Sphere();
+      mesh.computeBoundingSphere?.();
+      if (mesh.boundingSphere) {
+        sphere.copy(mesh.boundingSphere);
+      } else {
+        sphere.set(_origin, 2000);
+      }
+      mesh.boundingSphere = sphere;
       mesh.frustumCulled = true;
       mesh.name = `scenery:${shape}`;
       scene.add(mesh);

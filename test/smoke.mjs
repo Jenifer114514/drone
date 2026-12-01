@@ -1321,9 +1321,131 @@ console.log('\n[23] サーマル：地形が見える');
 }
 
 // ═══════════════════════════════════════════════════════════
+console.log('\n[24] 地形が途中から消えない（共有ジオメトリの破棄・カリング）');
+{
+  const { Assets } = await import('../src/core/Assets.js');
+  const { World } = await import('../src/world/World.js');
+  const { ThermalPass } = await import('../src/camera/ThermalPass.js');
+
+  const scene = new THREE.Scene();
+  const assets = new Assets();
+  const world = new World(scene, assets);
+  const stub = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {},
+    getClearColor(c) { return c; }, getClearAlpha() { return 1; }, clear() {}, render() {}, autoClear: true,
+  };
+  const thermal = new ThermalPass(stub);
+  thermal.registerStatic(world);
+
+  // 地面・置物のジオメトリは Assets キャッシュで本編と共有している。
+  // ThermalPass がそれを dispose すると「途中から地形が消える」。
+  let groundDisposed = 0;
+  let sceneryDisposed = 0;
+  world.ground.geometry.addEventListener('dispose', () => groundDisposed++);
+  world.buildings.forEach((m) => m.geometry.addEventListener('dispose', () => sceneryDisposed++));
+
+  for (let i = 1; i <= 6; i++) {
+    world.load(i % 4);
+    thermal.clearStatic();
+    thermal.registerStatic(world);
+  }
+
+  ok(groundDisposed === 0, 'マップを切り替えても地面ジオメトリが破棄されない', `${groundDisposed}`);
+  ok(sceneryDisposed === 0, 'マップを切り替えても置物ジオメトリが破棄されない', `${sceneryDisposed}`);
+  ok(world.buildings.every((m) => m.parent === scene), '切替後も置物がシーンに残っている');
+  ok(world.buildings.every((m) => m.count > 0), '置物のインスタンス数が消えていない');
+
+  // 地面は視界（far 2600）を覆う大きさ（縁＝地形の切れ目が画面に入らない）
+  ok(world.groundSize >= 5000, '地面が視界を覆う大きさ', `${world.groundSize}m`);
+  ok(world.haze, '地平線の切れ目を隠す遠景がある');
+  ok(world.ground.geometry.parameters.width >= 5000, '地面ジオメトリ自体が大きい');
+
+  // 上空から見下ろしても、置物が丸ごとカリングされない（境界球）
+  for (const m of world.buildings) {
+    ok(m.boundingSphere && m.boundingSphere.radius > 100, `${m.name} の境界球が配置範囲を覆う`);
+  }
+  const cam = new THREE.PerspectiveCamera(62, 1.7, 0.35, 2600);
+  cam.position.set(0, 200, 600);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  cam.updateProjectionMatrix();
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+  );
+  ok(world.buildings.every((m) => frustum.intersectsObject(m)), '上空から見て置物がカリングされない');
+  ok(frustum.intersectsObject(world.ground), '上空から見て地面が見える');
+
+  // サーマルは専用ジオメトリを持つ（本編と共有しない）
+  const coldGround = thermal.staticMeshes.at(-1);
+  ok(coldGround.geometry !== world.ground.geometry, '熱マスクの地面は専用ジオメトリ');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
 console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');
 
 // ═══════════════════════════════════════════════════════════
+console.log('\n[24] 地形が途中から消えない（共有ジオメトリの破棄・カリング）');
+{
+  const { Assets } = await import('../src/core/Assets.js');
+  const { World } = await import('../src/world/World.js');
+  const { ThermalPass } = await import('../src/camera/ThermalPass.js');
+
+  const scene = new THREE.Scene();
+  const assets = new Assets();
+  const world = new World(scene, assets);
+  const stub = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {},
+    getClearColor(c) { return c; }, getClearAlpha() { return 1; }, clear() {}, render() {}, autoClear: true,
+  };
+  const thermal = new ThermalPass(stub);
+  thermal.registerStatic(world);
+
+  // 地面・置物のジオメトリは Assets キャッシュで本編と共有している。
+  // ThermalPass がそれを dispose すると「途中から地形が消える」。
+  let groundDisposed = 0;
+  let sceneryDisposed = 0;
+  world.ground.geometry.addEventListener('dispose', () => groundDisposed++);
+  world.buildings.forEach((m) => m.geometry.addEventListener('dispose', () => sceneryDisposed++));
+
+  for (let i = 1; i <= 6; i++) {
+    world.load(i % 4);
+    thermal.clearStatic();
+    thermal.registerStatic(world);
+  }
+
+  ok(groundDisposed === 0, 'マップを切り替えても地面ジオメトリが破棄されない', `${groundDisposed}`);
+  ok(sceneryDisposed === 0, 'マップを切り替えても置物ジオメトリが破棄されない', `${sceneryDisposed}`);
+  ok(world.buildings.every((m) => m.parent === scene), '切替後も置物がシーンに残っている');
+  ok(world.buildings.every((m) => m.count > 0), '置物のインスタンス数が消えていない');
+
+  // 地面は視界（far 2600）を覆う大きさ（縁＝地形の切れ目が画面に入らない）
+  ok(world.groundSize >= 5000, '地面が視界を覆う大きさ', `${world.groundSize}m`);
+  ok(world.haze, '地平線の切れ目を隠す遠景がある');
+  ok(world.ground.geometry.parameters.width >= 5000, '地面ジオメトリ自体が大きい');
+
+  // 上空から見下ろしても、置物が丸ごとカリングされない（境界球）
+  for (const m of world.buildings) {
+    ok(m.boundingSphere && m.boundingSphere.radius > 100, `${m.name} の境界球が配置範囲を覆う`);
+  }
+  const cam = new THREE.PerspectiveCamera(62, 1.7, 0.35, 2600);
+  cam.position.set(0, 200, 600);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  cam.updateProjectionMatrix();
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+  );
+  ok(world.buildings.every((m) => frustum.intersectsObject(m)), '上空から見て置物がカリングされない');
+  ok(frustum.intersectsObject(world.ground), '上空から見て地面が見える');
+
+  // サーマルは専用ジオメトリを持つ（本編と共有しない）
+  const coldGround = thermal.staticMeshes.at(-1);
+  ok(coldGround.geometry !== world.ground.geometry, '熱マスクの地面は専用ジオメトリ');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
 console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');
 {
   const { Progress } = await import('../src/progression/Progress.js');

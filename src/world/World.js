@@ -76,7 +76,11 @@ export class World {
 
   #buildGround() {
     const c = CONFIG.world;
-    const geo = this.assets.geometry('ground', () => new THREE.PlaneGeometry(c.size * 3, c.size * 3, 1, 1));
+    // 設計書 §8：地面はプレイ範囲の 3 倍だと、上空から見たときに縁（＝地形の切れ目）が
+    // 画面に入り「途中から地形が消えた」ように見える。視界（far 2600）を覆う大きさにする。
+    const groundSize = Math.max(c.size * 3, 6000);
+    const geo = this.assets.geometry('ground', () => new THREE.PlaneGeometry(groundSize, groundSize, 1, 1));
+    this.groundSize = groundSize;
     const mat = this.assets.material('ground', () =>
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0.05 }),
     );
@@ -86,12 +90,26 @@ export class World {
     this.scene.add(this.ground);
 
     // グリッド（マップごとに色を変える）
-    this.grid = new THREE.GridHelper(c.size * 2, 120, 0x2f6d80, 0x1d3844);
+    // GridHelper は範囲外が「何もない」＝地面の切れ目に見えるので、
+    // 地面と同じ広さを覆い、さらに外側はフェードさせる（下の追加板）。
+    this.grid = new THREE.GridHelper(groundSize * 0.92, 160, 0x2f6d80, 0x1d3844);
     this.grid.material.transparent = true;
     this.grid.material.opacity = 0.32;
     this.grid.material.depthWrite = false;
     this.grid.position.y = 0.02;
     this.scene.add(this.grid);
+
+    // ── 地平線の果て（地面の縁を隠す）
+    // 地面の外側は「何も描かれない」＝空の色がそのまま出て、地形が切れて見える。
+    // 視界の外側までフォグ色で塗った大きな板を 1 枚だけ置いて切れ目を消す（1 ドローコール）。
+    const hazeSize = 12000;
+    const hazeGeo = this.assets.geometry('haze', () => new THREE.PlaneGeometry(hazeSize, hazeSize, 1, 1));
+    const hazeMat = this.assets.material('haze', () => new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, depthWrite: false }));
+    this.haze = new THREE.Mesh(hazeGeo, hazeMat);
+    this.haze.rotation.x = -Math.PI / 2;
+    this.haze.position.y = -1.5;   // 地面より下（Z ファイト回避）
+    this.haze.renderOrder = -0.5;  // 空の後、地面の前
+    this.scene.add(this.haze);
 
     // 目標エリアを示すリング
     const ringGeo = this.assets.geometry('areaRing', () =>
@@ -187,6 +205,8 @@ export class World {
     colAttr.needsUpdate = true;
 
     this.ground.material.color.setHex(t.ground);
+    // 遠景は「フォグに溶ける色」にする。地形の切れ目を目立たせない
+    this.haze?.material.color.setHex(t.fog ?? t.ground);
     this.grid.material.color.setHex(t.grid);
     this.grid.material.opacity = map.id === 'forest' ? 0.16 : 0.3;
     this.areaRing.material.color.setHex(t.grid);
