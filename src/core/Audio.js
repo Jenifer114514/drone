@@ -236,6 +236,66 @@ export class Audio {
     o.stop(t + 0.22);
   }
 
+  /** レベルアップ / 解放のファンファーレ */
+  levelUp(isLevelUp = true) {
+    if (!this.ctx || this.muted) return;
+    const t = this.#now();
+    const notes = isLevelUp ? [523, 659, 784, 1046] : [392, 523];
+    notes.forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      const g = this.ctx.createGain();
+      this.#env(g, t + i * 0.1, 0.006, 0.15, 0.24);
+      o.connect(g).connect(this.master);
+      o.start(t + i * 0.1);
+      o.stop(t + i * 0.1 + 0.34);
+    });
+  }
+
+  /** 購入・解放の「チャリン」 */
+  purchase() {
+    if (!this.ctx || this.muted) return;
+    const t = this.#now();
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = 2.2;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 3200;
+    bp.Q.value = 3;
+    const g = this.ctx.createGain();
+    this.#env(g, t, 0.002, 0.2, 0.16);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.22);
+    [1318, 1760].forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const og = this.ctx.createGain();
+      this.#env(og, t + 0.02 + i * 0.07, 0.003, 0.1, 0.16);
+      o.connect(og).connect(this.master);
+      o.start(t + 0.02 + i * 0.07);
+      o.stop(t + 0.02 + i * 0.07 + 0.24);
+    });
+  }
+
+  /** 操作不可（レベル不足・資金不足） */
+  denied() {
+    if (!this.ctx || this.muted) return;
+    const t = this.#now();
+    const o = this.ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.setValueAtTime(220, t);
+    o.frequency.setValueAtTime(160, t + 0.09);
+    const g = this.ctx.createGain();
+    this.#env(g, t, 0.003, 0.12, 0.16);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.26);
+  }
+
   setMuted(m) {
     this.muted = m;
     if (this.master) this.master.gain.value = m ? 0 : 0.32;

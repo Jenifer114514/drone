@@ -32,7 +32,12 @@ function makeEl(id = '') {
     },
     children: [],
     textContent: '',
-    innerHTML: '',
+    _html: '',
+    get innerHTML() { return this._html; },
+    set innerHTML(v) {
+      this._html = v;
+      if (v === '') this.children = [];
+    },
     appendChild(c) { el.children.push(c); return c; },
     remove() {},
     querySelector() { return makeEl(); },
@@ -42,6 +47,15 @@ function makeEl(id = '') {
     offsetWidth: 120,
   };
   return el;
+}
+
+// localStorage のスタブ（進行データの保存・破損耐性を検証するため）
+class MemoryStorage {
+  constructor() { this.map = new Map(); }
+  getItem(k) { return this.map.has(k) ? this.map.get(k) : null; }
+  setItem(k, v) { this.map.set(k, String(v)); }
+  removeItem(k) { this.map.delete(k); }
+  clear() { this.map.clear(); }
 }
 
 const els = new Map();
@@ -759,6 +773,273 @@ console.log('\n[14] マップ（市街地・軍基地・農村・森）');
   ok(base.targets.filter((t) => t.type === 'AA' || t.type === 'TANK').length >= 4, '軍基地は対空砲・戦車が多い');
   ok(forest.targets.filter((t) => t.type === 'TRENCH' || t.type === 'TANK').length >= 4, '森は隠れやすい目標が多い');
   ok(base.difficulty === 3 && forest.difficulty === 3, '軍基地と森は難易度 3');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[15] 報酬（資金・EXP）とレベル');
+{
+  const { Progress } = await import('../src/progression/Progress.js');
+
+  const store = new MemoryStorage();
+  const p = new Progress(store);
+
+  ok(p.money === 0 && p.level === 1, '新規データは資金 0・Lv1');
+  ok(p.isOwned('drone', 'sparrow'), '初期機体 SPARROW を所持');
+  ok(!p.isOwned('drone', 'hornet'), 'HORNET は未所持');
+
+  // ── レベル曲線（設計書 §13.3）
+  ok(Progress.expForLevel(1) === 120, 'Lv1→2 は 120 EXP', `${Progress.expForLevel(1)}`);
+  ok(Progress.expForLevel(5) > 900 && Progress.expForLevel(5) < 1200, 'Lv5→6 は約 1000 EXP', `${Progress.expForLevel(5)}`);
+  ok(Progress.expForLevel(10) > Progress.expForLevel(5), '必要 EXP は単調増加');
+
+  // ── 成功報酬（設計書 §13.2）
+  const win = p.applyResult({
+    win: true, mapIndex: 0, difficulty: 2, targetScore: 1500, kills: 10, timeLeft: 60,
+  });
+  // 2*120 + 1500*0.5 + 60*12 + 400(初回) = 240 + 750 + 720 + 400 = 2110
+  ok(win.money === 2110, '成功報酬が式どおりに計算される', `${win.money}`);
+  ok(win.exp === 260, '成功 EXP が式どおり', `${win.exp}`);
+  ok(win.firstClear === true, '初回クリアを検出');
+  ok(win.levelUps >= 1, 'EXP でレベルアップする', `ups=${win.levelUps}`);
+  ok(p.level >= 2, 'レベルが上がっている', `Lv${p.level}`);
+  ok(p.money === 2110, '資金が加算される', `${p.money}`);
+
+  // 同じマップの 2 回目は初回ボーナスなし
+  const win2 = p.applyResult({
+    win: true, mapIndex: 0, difficulty: 2, targetScore: 1500, kills: 10, timeLeft: 60,
+  });
+  ok(win2.firstClear === false, '2 回目は初回クリアにならない');
+  ok(win2.money === 1710, '初回ボーナス分だけ少ない', `${win2.money}`);
+
+  // ── 失敗報酬（0 にはしない）
+  const lose = p.applyResult({
+    win: false, mapIndex: 0, difficulty: 2, targetScore: 800, kills: 4, timeLeft: 0,
+  });
+  ok(lose.money === 120, '失敗でも目標スコアの 15% が入る', `${lose.money}`);
+  ok(lose.exp === 32, '失敗でも目標数に応じた EXP が入る', `${lose.exp}`);
+  ok(lose.firstClear === false, '失敗は初回クリアにならない');
+
+  // ── 保存と復元
+  const p2 = new Progress(store);
+  ok(p2.money === p.money, '資金が保存される', `${p2.money} vs ${p.money}`);
+  ok(p2.level === p.level, 'レベルが保存される');
+  ok(p2.exp === p.exp, 'EXP が保存される', `${p2.exp} vs ${p.exp}`);
+  ok(p2.clearsFor(0) === 2, 'クリア回数が保存される', `${p2.clearsFor(0)}`);
+
+  // ── レベルアップの複数回処理
+  const p3 = new Progress(new MemoryStorage());
+  const ups = p3.addExp(10000);
+  ok(ups >= 3, '大量 EXP で複数レベル上がる', `ups=${ups}`);
+  ok(p3.level > 4, 'レベルがそれなりに上がる', `Lv${p3.level}`);
+
+  // ── 壊れたセーブデータでも起動する（設計書 §13.5）
+  const broken = new MemoryStorage();
+  broken.setItem(Progress.STORAGE_KEY, '{ this is not json');
+  ok(() => new Progress(broken), '壊れた JSON でも例外にならない');
+  const pb = new Progress(broken);
+  ok(pb.money === 0 && pb.level === 1, '壊れたデータは初期化される');
+
+  // 型が違うデータ
+  const wrong = new MemoryStorage();
+  wrong.setItem(Progress.STORAGE_KEY, JSON.stringify({
+    money: 'lots', exp: -5, level: 0, ownedDrones: 'sparrow', equipped: { drone: 'unknown' },
+  }));
+  const pw = new Progress(wrong);
+  ok(Number.isFinite(pw.money) && pw.money >= 0, '不正な金額は 0 に矯正', `${pw.money}`);
+  ok(pw.level >= 1, '不正なレベルは 1 に矯正', `${pw.level}`);
+  ok(Array.isArray(pw.data.ownedDrones), '不正な所持リストは配列に矯正');
+  ok(pw.data.equipped.drone === 'sparrow', '未所持の装備は初期装備に戻る', pw.data.equipped.drone);
+  ok(pw.isOwned('drone', 'sparrow'), '初期機体は必ず所持している');
+
+  // ── localStorage が使えない環境でも動く
+  const noStore = new Progress(null);
+  noStore.addMoney(100);
+  ok(noStore.money === 100, '保存先がなくてもメモリ上で動作する');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[16] 解放（資金・レベルの条件）');
+{
+  const { Progress } = await import('../src/progression/Progress.js');
+  const { DRONES, WEAPONS, WARHEADS, OPTICS, CATEGORIES, findItem } = await import('../src/progression/Loadout.js');
+  const store = new MemoryStorage();
+  const p = new Progress(store);
+
+  ok(DRONES.length === 4, '機体は 4 種', `${DRONES.length}`);
+  ok(WEAPONS.length === 3 && WARHEADS.length === 3 && OPTICS.length === 3, '装備は各 3 種');
+
+  const hornet = findItem('drone', 'hornet');
+
+  // レベル不足
+  let res = p.canUnlock('drone', hornet);
+  ok(!res.ok, 'Lv1 では HORNET を解放できない');
+  ok(res.reason === 'level', '理由はレベル不足', res.reason);
+
+  // 資金不足（レベルを上げる）
+  p.addExp(Progress.expForLevel(1) + 10);
+  ok(p.level >= 2, 'Lv2 に到達');
+  res = p.canUnlock('drone', hornet);
+  ok(!res.ok && res.reason === 'money', 'Lv2 でも資金不足なら解放できない', res.reason);
+
+  // 資金を入れて解放
+  p.addMoney(5000);
+  res = p.canUnlock('drone', hornet);
+  ok(res.ok, '条件が揃えば解放できる');
+
+  const before = p.money;
+  const unlocked = p.unlock('drone', hornet);
+  ok(unlocked.ok, '解放が成功する');
+  ok(p.isOwned('drone', 'hornet'), '所持リストに入る');
+  ok(p.money === before - hornet.cost, '資金が消費される', `${p.money} / ${before - hornet.cost}`);
+
+  // 二重購入を防ぐ
+  const again = p.unlock('drone', hornet);
+  ok(!again.ok && again.reason === 'owned', '二重購入できない', again.reason);
+
+  // 装備変更
+  ok(p.equip('drone', 'hornet'), '所持していれば装備できる');
+  ok(p.equipped.drone === 'hornet', '装備が反映される');
+  ok(!p.equip('drone', 'phantom'), '未所持は装備できない');
+  ok(p.equipped.drone === 'hornet', '失敗時は装備が変わらない');
+
+  // 保存される
+  const p2 = new Progress(store);
+  ok(p2.isOwned('drone', 'hornet'), '解放状況が保存される');
+  ok(p2.equipped.drone === 'hornet', '装備が保存される');
+
+  // カテゴリの所持キーが正しい
+  ok(Progress.ownedKey('drone') === 'ownedDrones', 'カテゴリ→所持キーの対応');
+  ok(Progress.ownedKey('optic') === 'ownedOptics', '光学のキー');
+  ok(Object.keys(CATEGORIES).length === 4, 'カテゴリは 4 つ（機体・武装・弾頭・光学）');
+
+  // 全アイテムの定義が健全
+  for (const [cat, def] of Object.entries(CATEGORIES)) {
+    for (const item of def.list) {
+      ok(typeof item.id === 'string' && item.id.length > 0, `${cat}/${item.id}: id がある`);
+      ok(typeof item.name === 'string', `${cat}/${item.id}: 名前がある`);
+      ok(typeof item.jp === 'string', `${cat}/${item.id}: 日本語名がある`);
+      ok(item.level >= 1 && item.level <= 10, `${cat}/${item.id}: 必要レベルが妥当`, `Lv${item.level}`);
+      ok(item.cost >= 0, `${cat}/${item.id}: 価格が非負`);
+      ok(item.mods && typeof item.mods === 'object', `${cat}/${item.id}: 効果がある`);
+    }
+  }
+
+  // 初期装備は無料・Lv1
+  for (const [cat, id] of [['drone', 'sparrow'], ['weapon', 'rocket'], ['warhead', 'standard'], ['optic', 'color']]) {
+    const item = findItem(cat, id);
+    ok(item.cost === 0 && item.level === 1, `${id} は Lv1・無料（初期装備）`);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[17] ロードアウトが実効ステータスに反映される');
+{
+  const { resolveLoadout, droneBars } = await import('../src/progression/Loadout.js');
+
+  const base = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const hornetL = resolveLoadout({ drone: 'hornet', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const haulerL = resolveLoadout({ drone: 'hauler', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const phantomL = resolveLoadout({ drone: 'phantom', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+
+  ok(base.droneStats.maxHealth === CONFIG.drone.maxHealth, '初期機体の HP は基準値');
+  ok(hornetL.droneStats.maxHealth < base.droneStats.maxHealth, 'HORNET は装甲が薄い');
+  ok(hornetL.droneStats.maxSpeed > base.droneStats.maxSpeed, 'HORNET は速い');
+  ok(haulerL.droneStats.maxHealth > base.droneStats.maxHealth, 'HAULER は硬い');
+  ok(haulerL.droneStats.maxSpeed < base.droneStats.maxSpeed, 'HAULER は遅い');
+  ok(phantomL.droneStats.maxSpeed > hornetL.droneStats.maxSpeed, 'PHANTOM は最速');
+
+  // 武装
+  const heavy = resolveLoadout({ drone: 'sparrow', weapon: 'heavy', warhead: 'standard', optic: 'color' });
+  const twin = resolveLoadout({ drone: 'sparrow', weapon: 'twin', warhead: 'standard', optic: 'color' });
+  ok(heavy.weaponStats.damage > base.weaponStats.damage, 'HEAVY は高威力');
+  ok(heavy.weaponStats.fireCooldown > base.weaponStats.fireCooldown, 'HEAVY は連射が遅い');
+  ok(twin.weaponStats.fireCooldown < base.weaponStats.fireCooldown, 'TWIN は連射が速い');
+  ok(twin.weaponStats.damage < base.weaponStats.damage, 'TWIN は 1 発が軽い');
+
+  // 弾頭
+  const frag = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'frag', optic: 'color' });
+  const heat = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'heat', optic: 'color' });
+  ok(base.weaponStats.blastRadius === 0, '標準弾頭に爆風はない');
+  ok(frag.weaponStats.blastRadius > 0, 'FRAG には爆風半径がある', `${frag.weaponStats.blastRadius}`);
+  ok(heat.weaponStats.damage > base.weaponStats.damage, 'HEAT は単体威力が高い');
+
+  // 光学
+  const wide = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'wide' });
+  const zoom = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'zoom' });
+  ok(wide.camera.fovFpv > base.camera.fovFpv, 'WIDE は視野が広い');
+  ok(zoom.camera.fovFpv < base.camera.fovFpv, 'ZOOM は視野が狭い（望遠）');
+  ok(zoom.thermalRange > 1, 'ZOOM はサーマル視認距離が伸びる', `${zoom.thermalRange}`);
+
+  // CONFIG が書き換えられていない（重要：副作用でバランスが壊れないこと）
+  ok(CONFIG.drone.maxSpeed === 46, 'CONFIG は書き換えられていない', `${CONFIG.drone.maxSpeed}`);
+  ok(CONFIG.weapon.damage === 2, '武器の CONFIG も無傷', `${CONFIG.weapon.damage}`);
+
+  // 不正な ID でも初期装備にフォールバック
+  const broken = resolveLoadout({ drone: 'unknown', weapon: 'unknown', warhead: 'x', optic: 'y' });
+  ok(broken.drone.id === 'sparrow', '不正な機体 ID は初期機体へ');
+  ok(broken.weapon.id === 'rocket', '不正な武装 ID は初期武装へ');
+
+  // 性能バー（ハンガー表示用）
+  const bars = droneBars(base.drone);
+  ok(Object.keys(bars).length === 4, '性能バーは 4 項目');
+  ok(Object.values(bars).every((v) => v >= 0 && v <= 1), '性能バーは 0..1 に収まる');
+  ok(droneBars(hornetL.drone).速度 > droneBars(haulerL.drone).速度, '速い機体ほど速度バーが高い');
+
+  // 実体（Drone / RocketPool）に反映されるか
+  const scene4 = new THREE.Scene();
+  const assets4 = new Assets();
+  const droneHornet = new Drone(assets4, hornetL);
+  ok(droneHornet.health === hornetL.droneStats.maxHealth, '機体の初期 HP がロードアウト由来', `${droneHornet.health}`);
+  ok(droneHornet.stats.maxSpeed === hornetL.droneStats.maxSpeed, '機体の速度がロードアウト由来');
+  ok(droneHornet.object.scale.x < 1, 'HORNET は小型モデル（スケール < 1）', `${droneHornet.object.scale.x}`);
+
+  const poolHeavy = new RocketPool(scene4, assets4, heavy.weaponStats);
+  ok(poolHeavy.stats.damage === heavy.weaponStats.damage, 'ロケットプールが武器ステータスを持つ');
+  ok(poolHeavy.items.length === CONFIG.weapon.poolSize, 'プール数は config どおり', `${poolHeavy.items.length}`);
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[18] ハンガー UI と画面の結線');
+{
+  const fs = await import('node:fs');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  ok(/id="hangar"/.test(html), 'ハンガー画面の DOM がある');
+  ok(/id="hgTabs"/.test(html) && /id="hgList"/.test(html), 'タブとカード一覧のコンテナがある');
+  ok(/id="hangarBtn"/.test(html), 'タイトルに HANGAR ボタン');
+  ok(/id="resultHangarBtn"/.test(html), 'リザルトに HANGAR ボタン');
+  ok(/id="rwMoney"/.test(html) && /id="rwExp"/.test(html), 'リザルトに報酬表示');
+  ok(/id="pfMoney"/.test(html) && /id="pfLevel"/.test(html), 'タイトルに資金・レベル表示');
+
+  const { Progress } = await import('../src/progression/Progress.js');
+  const { Hangar } = await import('../src/ui/Hangar.js');
+  const store = new MemoryStorage();
+  const p = new Progress(store);
+  p.addMoney(10000);
+  p.addExp(Progress.expForLevel(1) + Progress.expForLevel(2) + Progress.expForLevel(3));
+
+  const events = [];
+  const hangar = new Hangar(p, {
+    onUnlock: (c, i) => events.push(`unlock:${i.id}`),
+    onEquip: (c, i) => events.push(`equip:${i.id}`),
+    onFeedback: (f) => events.push(`fb:${f.kind}`),
+  });
+  ok(hangar.tab === 'drone', '初期タブは機体');
+  hangar.open('weapon');
+  ok(hangar.tab === 'weapon', 'タブを指定して開ける');
+  ok(hangar.isOpen, '開いた状態になる');
+  hangar.close();
+  ok(!hangar.isOpen, '閉じられる');
+
+  // カード生成（DOM スタブ上で例外が出ないこと）
+  hangar.open('drone');
+  ok(() => hangar.render(), 'ハンガーを描画できる（例外なし）');
+  ok(hangar.listEl.children.length === 4, '機体タブに 4 枚のカード', `${hangar.listEl.children.length}`);
+  hangar.open('weapon');
+  ok(hangar.listEl.children.length === 3, '武装タブに 3 枚のカード', `${hangar.listEl.children.length}`);
+  hangar.open('warhead');
+  ok(hangar.listEl.children.length === 3, '弾頭タブに 3 枚のカード');
+  hangar.open('optic');
+  ok(hangar.listEl.children.length === 3, '光学タブに 3 枚のカード');
 }
 
 // ═══════════════════════════════════════════════════════════

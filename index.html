@@ -65,6 +65,13 @@
     <!-- ───────────────── タイトル ───────────────── -->
     <div id="title" class="screen">
       <div class="inner">
+        <!-- 進行状況（設計書 §13.7） -->
+        <div id="titleProfile" class="profile">
+          <span class="pf-level" id="pfLevel">Lv 1</span>
+          <span class="pf-bar"><i id="pfExpBar"></i></span>
+          <span class="pf-exp" id="pfExp">0 / 120</span>
+          <span class="pf-money" id="pfMoney">0 CR</span>
+        </div>
         <p class="eyebrow">QUADROTOR STRIKE SIMULATOR</p>
         <h1>DRONE<span>STRIKE</span></h1>
         <p class="lead">
@@ -81,7 +88,10 @@
           <div><span class="kicon">⤢</span><span>三人称 / FPV 切替</span></div>
           <div><span class="kicon">◎</span><span><b>CAM … NOR（通常）/ THR（サーマル）</b></span></div>
         </div>
-        <button id="startBtn" class="cta">DEPLOY</button>
+        <div class="title-actions">
+          <button id="startBtn" class="cta">DEPLOY</button>
+          <button id="hangarBtn" class="cta ghost">HANGAR</button>
+        </div>
         <p class="hint">イヤホン推奨 ・ ⏸ でいつでも一時停止できます</p>
       </div>
     </div>
@@ -91,6 +101,22 @@
       <div class="inner">
         <p class="eyebrow" id="resultEyebrow">MISSION</p>
         <h1 id="resultTitle">COMPLETE</h1>
+        <!-- 報酬（設計書 §13.2） -->
+        <div id="reward" class="reward">
+          <div class="rw-row">
+            <span class="rw-k">獲得資金</span><span class="rw-v money" id="rwMoney">+0 CR</span>
+          </div>
+          <div class="rw-row">
+            <span class="rw-k">EXP</span><span class="rw-v exp" id="rwExp">+0</span>
+          </div>
+          <div class="rw-total">
+            <span id="rwTotalMoney">0 CR</span>
+            <span id="rwLevel">Lv 1</span>
+          </div>
+          <div id="rwLevelUp" class="rw-levelup hidden">LEVEL UP!</div>
+          <div id="rwFirst" class="rw-first hidden">FIRST CLEAR +400 CR</div>
+        </div>
+
         <div class="scoreboard">
           <div class="line"><span class="k">MAP</span><span class="v" id="rsMap">—</span></div>
           <div class="line"><span class="k">SCORE</span><span class="v big" id="rsScore">0</span></div>
@@ -99,8 +125,35 @@
           <div class="line"><span class="k">ACCURACY</span><span class="v" id="rsAcc">0%</span></div>
           <div class="line"><span class="k">THERMAL USES</span><span class="v" id="rsThr">0</span></div>
         </div>
-        <button id="retryBtn" class="cta">RETRY</button>
-        <button id="changeMapBtn" class="cta ghost">CHANGE MAP</button>
+        <div class="title-actions">
+          <button id="retryBtn" class="cta">RETRY</button>
+          <button id="resultHangarBtn" class="cta ghost">HANGAR</button>
+          <button id="changeMapBtn" class="cta ghost">CHANGE MAP</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────────────── ハンガー（機体・装備） ───────────────── -->
+    <div id="hangar" class="screen hangar hidden">
+      <div class="hg-inner">
+        <header class="hg-head">
+          <div class="hg-title-block">
+            <p class="eyebrow">HANGAR</p>
+            <h2>機体・装備</h2>
+          </div>
+          <div class="hg-wallet">
+            <span class="hg-level" id="hgLevel">Lv 1</span>
+            <span class="hg-money" id="hgMoney">0 CR</span>
+            <span class="hg-expwrap">
+              <span class="hg-expbar"><i id="hgExpBar"></i></span>
+              <span class="hg-exptext" id="hgExpText">0 / 120 EXP</span>
+            </span>
+          </div>
+          <button id="hgClose" class="hg-close" type="button" aria-label="閉じる">✕</button>
+        </header>
+
+        <nav id="hgTabs" class="hg-tabs"></nav>
+        <div id="hgList" class="hg-list"></div>
       </div>
     </div>
 

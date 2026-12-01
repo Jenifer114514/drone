@@ -12,16 +12,22 @@ import { CONFIG } from '../config.js';
  * 見た目姿勢（bank / tilt）は物理状態とは別に補間する。三人称で機動が伝わるように。
  */
 export class Drone {
-  /** @param {import('../core/Assets.js').Assets} assets */
-  constructor(assets) {
+  /**
+   * @param {import('../core/Assets.js').Assets} assets
+   * @param {object} [loadout] resolveLoadout() の戻り値（未指定なら CONFIG の基準値）
+   */
+  constructor(assets, loadout) {
     const d = CONFIG.drone;
     this.assets = assets;
+    /** 実効ステータス（機体・装備で変化する） */
+    this.stats = loadout?.droneStats ?? { ...CONFIG.drone };
+    this.look = loadout?.look ?? { body: d.bodyColor, accent: d.accentColor, rotor: d.rotorColor, scale: 1 };
 
     this.position = new THREE.Vector3(d.spawn.x, d.spawn.y, d.spawn.z);
     this.velocity = new THREE.Vector3();
     this.yaw = 0; // 進行方向（rad）。0 = -Z 方向を向く
     this.pitch = -0.12; // 見下ろし気味で開始
-    this.health = d.maxHealth;
+    this.health = this.stats.maxHealth;
     this.alive = true;
     this.invuln = 0;
     this.boosting = false;
@@ -47,11 +53,12 @@ export class Drone {
     const d = CONFIG.drone;
     const a = this.assets;
     const g = this.object;
+    const look = this.look;
 
-    const bodyMat = a.metal('droneBody', d.bodyColor, { roughness: 0.4, metalness: 0.8 });
-    const accentMat = a.emissive('droneAccent', d.accentColor, 2.6);
+    const bodyMat = a.metal(`droneBody:${look.body}`, look.body, { roughness: 0.4, metalness: 0.8 });
+    const accentMat = a.emissive(`droneAccent:${look.accent}`, look.accent, 2.6);
     const rotorMat = a.material('rotorDisc', () =>
-      new THREE.MeshBasicMaterial({ color: d.rotorColor, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: look.rotor, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
     );
     const bladeMat = a.metal('rotorBlade', 0x9fd8e6, { roughness: 0.3, metalness: 0.6 });
 
@@ -146,7 +153,14 @@ export class Drone {
     g.add(thr);
     this.thrustGlow = thr;
 
+    // 機体ごとのプロポーション（同じ見た目だと選ぶ意味がない／設計書 §13.6）
+    this.object.scale.setScalar(look.scale ?? 1);
     this.object.position.copy(this.position);
+  }
+
+  /** 装備変更時に呼ぶ（色・スケールの再適用は作り直しが確実なので Game 側で行う） */
+  get loadoutSignature() {
+    return `${this.look.body}:${this.look.accent}:${this.look.scale}`;
   }
 
   // ───────────────────────── 更新 ─────────────────────────
@@ -155,7 +169,7 @@ export class Drone {
    * @param {import('../core/TouchInput.js').TouchInput} input
    */
   update(dt, input) {
-    const d = CONFIG.drone;
+    const d = this.stats;
     if (!this.alive) {
       this.#animateIdle(dt);
       return;
@@ -226,7 +240,7 @@ export class Drone {
 
   /** 姿勢とローターの見た目を更新 */
   #animate(dt) {
-    const d = CONFIG.drone;
+    const d = this.stats;
 
     // 速度を機体座標系に落とす
     const sinY = Math.sin(this.yaw);
@@ -262,7 +276,7 @@ export class Drone {
     this.thrustGlow.material.opacity = 0.08 + thr * 0.12;
 
     // 被弾 LED
-    if (this.health < CONFIG.drone.maxHealth * 0.35) {
+    if (this.health < this.stats.maxHealth * 0.35) {
       const blink = 0.5 + 0.5 * Math.sin(performance.now() * 0.012);
       this.led.material.emissiveIntensity = 1 + blink * 3;
     } else {
@@ -306,11 +320,11 @@ export class Drone {
   }
 
   heal(amount) {
-    this.health = Math.min(CONFIG.drone.maxHealth, this.health + amount);
+    this.health = Math.min(this.stats.maxHealth, this.health + amount);
   }
 
   reset() {
-    const d = CONFIG.drone;
+    const d = this.stats;
     this.position.set(d.spawn.x, d.spawn.y, d.spawn.z);
     this.velocity.set(0, 0, 0);
     this.yaw = 0;

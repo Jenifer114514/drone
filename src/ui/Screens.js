@@ -26,6 +26,18 @@ export class Screens {
     this.rAcc = document.getElementById('rsAcc');
     this.rThr = document.getElementById('rsThr');
     this.rMap = document.getElementById('rsMap');
+    // 進行・報酬（設計書 §13.7）
+    this.pfLevel = document.getElementById('pfLevel');
+    this.pfExpBar = document.getElementById('pfExpBar');
+    this.pfExp = document.getElementById('pfExp');
+    this.pfMoney = document.getElementById('pfMoney');
+    this.rwMoney = document.getElementById('rwMoney');
+    this.rwExp = document.getElementById('rwExp');
+    this.rwTotalMoney = document.getElementById('rwTotalMoney');
+    this.rwLevel = document.getElementById('rwLevel');
+    this.rwLevelUp = document.getElementById('rwLevelUp');
+    this.rwFirst = document.getElementById('rwFirst');
+    this.reward = document.getElementById('reward');
   }
 
   /**
@@ -33,6 +45,15 @@ export class Screens {
    * @param {number} selected 現在のマップ番号
    * @param {Array} maps マップ定義
    */
+  /** タイトルの所持金・レベル表示（設計書 §13.7） */
+  updateProfile(progress) {
+    if (!progress) return;
+    if (this.pfLevel) this.pfLevel.textContent = `Lv ${progress.level}`;
+    if (this.pfMoney) this.pfMoney.textContent = `${progress.money.toLocaleString('ja-JP')} CR`;
+    if (this.pfExpBar) this.pfExpBar.style.width = `${progress.expRatio * 100}%`;
+    if (this.pfExp) this.pfExp.textContent = `${progress.data.exp} / ${progress.expToNext}`;
+  }
+
   showTitle(selected = 0, maps = []) {
     this.title.classList.remove('hidden');
     this.result.classList.add('hidden');
@@ -116,5 +137,18 @@ export class Screens {
     this.rAcc.textContent = `${r.accuracy.toFixed(0)}%`;
     if (this.rThr) this.rThr.textContent = String(r.thermalUses ?? 0);
     if (this.rMap) this.rMap.textContent = r.mapName ?? '—';
+
+    // ── 報酬（設計書 §13.2）
+    const rw = r.reward;
+    if (this.reward) this.reward.classList.toggle('hidden', !rw);
+    if (rw) {
+      this.rwMoney.textContent = `+${rw.money.toLocaleString('ja-JP')} CR`;
+      this.rwExp.textContent = `+${rw.exp}`;
+      this.rwTotalMoney.textContent = `${r.money.toLocaleString('ja-JP')} CR`;
+      this.rwLevel.textContent = `Lv ${r.level}`;
+      this.rwLevelUp.classList.toggle('hidden', !(rw.levelUps > 0));
+      if (rw.levelUps > 0) this.rwLevelUp.textContent = `LEVEL UP!  → Lv ${r.level}`;
+      this.rwFirst.classList.toggle('hidden', !rw.firstClear);
+    }
   }
 }

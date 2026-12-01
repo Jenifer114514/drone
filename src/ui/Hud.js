@@ -44,7 +44,13 @@ export class Hud {
     this.announceTimer = 0;
     this.vignetteLevel = 0;
     this.thermal = false;
+    this.maxHealth = CONFIG.drone.maxHealth;
     this._v = new THREE.Vector3();
+  }
+
+  /** 機体ごとに最大耐久が変わる（設計書 §13.6） */
+  setMaxHealth(v) {
+    this.maxHealth = v || CONFIG.drone.maxHealth;
   }
 
   /** THR（サーマル）中はマーカーを出さない（設計書 §6.2） */
@@ -82,7 +88,7 @@ export class Hud {
     const { drone, camera, targets, score, remaining, timeLeft, cooldownRatio, fpv } = s;
 
     // ── 耐久
-    const hpPct = Math.max(0, drone.health / CONFIG.drone.maxHealth);
+    const hpPct = Math.max(0, drone.health / this.maxHealth);
     this.hpBar.style.width = `${hpPct * 100}%`;
     this.hpBar.className = hpPct < 0.35 ? 'low' : '';
     this.#text(this.hpVal, 'hp', String(Math.ceil(drone.health)));
@@ -95,7 +101,8 @@ export class Hud {
 
     // ── ブースト（簡易：速度比率で表現）
     const spd = drone.speed;
-    const boostPct = Math.min(1, spd / (CONFIG.drone.maxSpeed * CONFIG.drone.boostMultiplier));
+    const maxSpd = (drone.stats?.maxSpeed ?? CONFIG.drone.maxSpeed) * (drone.stats?.boostMultiplier ?? CONFIG.drone.boostMultiplier);
+    const boostPct = Math.min(1, spd / maxSpd);
     this.boostBar.style.width = `${boostPct * 100}%`;
     this.boostBar.className = drone.boosting ? 'warn' : '';
 

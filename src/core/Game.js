@@ -5,6 +5,8 @@ import { TouchInput } from './TouchInput.js';
 import { Audio } from './Audio.js';
 import { World } from '../world/World.js';
 import { MAPS } from '../world/Maps.js';
+import { Progress } from '../progression/Progress.js';
+import { resolveLoadout } from '../progression/Loadout.js';
 import { Target } from '../world/Target.js';
 import { Drone } from '../entities/Drone.js';
 import { RocketPool, BulletPool } from '../entities/Rocket.js';
@@ -15,6 +17,7 @@ import { PostFX } from '../camera/PostFX.js';
 import { TouchUI } from '../ui/TouchUI.js';
 import { Hud } from '../ui/Hud.js';
 import { Screens } from '../ui/Screens.js';
+import { Hangar } from '../ui/Hangar.js';
 
 /**
  * Game — 状態機械（design §2, §7）とメインループ。
@@ -56,15 +59,19 @@ export class Game {
       CONFIG.camera.far,
     );
 
+    // ── 進行データ（localStorage）と実効ロードアウト
+    this.progress = new Progress();
+    this.loadout = resolveLoadout(this.progress.equipped);
+
     // ── サブシステム
     this.assets = new Assets();
     this.world = new World(this.scene, this.assets);
-    this.drone = new Drone(this.assets);
+    this.drone = new Drone(this.assets, this.loadout);
     this.scene.add(this.drone.object);
     this.effects = new Effects(this.scene, 1400);
-    this.rockets = new RocketPool(this.scene, this.assets);
+    this.rockets = new RocketPool(this.scene, this.assets, this.loadout.weaponStats);
     this.bullets = new BulletPool(this.scene, this.assets);
-    this.rig = new CameraRig(this.camera, this.world);
+    this.rig = new CameraRig(this.camera, this.world, this.loadout.camera);
 
     // ── カメラ 2 種（NOR / THR）と合成
     this.postfx = new PostFX(this.renderer);
@@ -78,6 +85,22 @@ export class Game {
     this.audio = new Audio();
     this.hud = new Hud();
     this.screens = new Screens();
+
+    // ── ハンガー（機体・装備の解放）
+    this.hangar = new Hangar(this.progress, {
+      onUnlock: () => this.audio.purchase(),
+      onEquip: () => {
+        this.applyLoadout();
+        this.audio.hit();
+      },
+      onFeedback: (fb) => {
+        this.#toast(fb.text, fb.kind);
+        if (fb.kind === 'bad') this.audio.denied();
+      },
+      onClose: () => {
+        if (this.state === 'title') this.#refreshTitleProfile();
+      },
+    });
 
     this.#resizePost();
 
@@ -105,12 +128,51 @@ export class Game {
     this.titleSpin = 0;
     this.screens.showTitle(0, MAPS);
     this.screens.onMapPick = (i) => this.previewMap(i);
+    this.hud.setMaxHealth(this.loadout.droneStats.maxHealth);
+    this.#refreshTitleProfile();
 
     window.addEventListener('resize', this.#onResize);
     this.#loop();
   }
 
   // ───────────────────────── セットアップ ─────────────────────────
+
+  /**
+   * 装備を変更して、ゲーム内の実効ステータスへ反映する（設計書 §13.6）。
+   * ドローンとロケットはモデル・プールを作り直す（色や弾数のため）。
+   */
+  applyLoadout() {
+    this.loadout = resolveLoadout(this.progress.equipped);
+
+    // ── ドローン：色・スケールが変わるので作り直す
+    const oldDrone = this.drone;
+    const pos = oldDrone?.position.clone();
+    const health = oldDrone?.health;
+    const yaw = oldDrone?.yaw ?? 0;
+    const pitch = oldDrone?.pitch ?? -0.12;
+
+    if (oldDrone) this.scene.remove(oldDrone.object);
+    this.drone = new Drone(this.assets, this.loadout);
+    if (pos) this.drone.position.copy(pos);
+    this.drone.yaw = yaw;
+    this.drone.pitch = pitch;
+    this.drone.updateForward();
+    this.drone.health = Math.min(health ?? this.loadout.droneStats.maxHealth, this.loadout.droneStats.maxHealth);
+    this.drone.object.position.copy(this.drone.position);
+    this.scene.add(this.drone.object);
+
+    // ── ロケット：弾数（プール）が変わるので作り直す
+    this.rockets.dispose();
+    this.rockets = new RocketPool(this.scene, this.assets, this.loadout.weaponStats);
+
+    // ── カメラ：光学で FOV が変わる
+    this.rig.setCameraConfig(this.loadout.camera);
+
+    // ── HUD の最大耐久の基準も変わる
+    this.hud.setMaxHealth(this.loadout.droneStats.maxHealth);
+
+    return this.loadout;
+  }
 
   /**
    * マップを切り替える（設計書 §12.3）。
@@ -205,6 +267,16 @@ export class Game {
     });
 
     // ── タイトル：マップ選択 → そのマップで開始
+    // ── ハンガー
+    document.getElementById('hangarBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openHangar();
+    });
+    document.getElementById('resultHangarBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openHangar();
+    });
+
     this.screens.startBtn.addEventListener('click', () => this.start(this.screens.mapIndex));
     this.screens.retryBtn.addEventListener('click', () => this.restart());
     this.screens.changeMapBtn?.addEventListener('click', () => this.toTitle());
@@ -228,6 +300,7 @@ export class Game {
     this.touchUI.hide();
     this.hud.hide();
     this.screens.showTitle(this.world.mapIndex, MAPS);
+    this.#refreshTitleProfile();
     this.drone.reset();
   }
 
@@ -267,6 +340,9 @@ export class Game {
   start(mapIdOrIndex) {
     // AudioContext はユーザー操作（タップ）の起点で生成する（モバイルの自動再生ポリシー）
     this.audio.init();
+    this.hangar.close();
+    // ハンガーで装備を変えた可能性があるので、開始時に必ず反映する
+    this.applyLoadout();
     if (mapIdOrIndex !== undefined) this.loadMap(mapIdOrIndex);
     this.#resetRun();
     this.screens.hideAll();
@@ -285,6 +361,7 @@ export class Game {
   }
 
   restart() {
+    this.applyLoadout();
     this.#resetRun();
     this.screens.hideAll();
     this.hud.show();
@@ -318,6 +395,7 @@ export class Game {
     this.touchUI.setCameraMode(false);
     this.touchUI.setViewMode(false);
     this.hud.setThermal(false);
+    this.hud.setMaxHealth(this.loadout.droneStats.maxHealth);
     this.hud.reset(this.targets);
 
     // 初期位置と向き：マップ中心を向いてスポーン
@@ -334,7 +412,10 @@ export class Game {
     this.touchUI.hide();
     this.hud.hide();
     this.audio.destroyed();
-    this.screens.showResult(this.#result(), true);
+    const r = this.#result();
+    r.reward = this.#grantReward(r, true);
+    this.screens.showResult(r, true);
+    this.audio.levelUp?.(r.reward.levelUps > 0);
   }
 
   #lose() {
@@ -342,7 +423,27 @@ export class Game {
     this.input.enabled = false;
     this.touchUI.hide();
     this.hud.hide();
-    this.screens.showResult(this.#result(), false);
+    const r = this.#result();
+    r.reward = this.#grantReward(r, false);
+    this.screens.showResult(r, false);
+    this.audio.levelUp?.(r.reward.levelUps > 0);
+  }
+
+  /**
+   * 報酬を進行データに反映する（設計書 §13.2）。
+   * @returns {{money:number, exp:number, levelUps:number, firstClear:boolean}}
+   */
+  #grantReward(result, win) {
+    const map = this.world.map;
+    const targetScore = this.targets.reduce((a, t) => a + (t.alive ? 0 : t.score), 0);
+    return this.progress.applyResult({
+      win,
+      mapIndex: this.world.mapIndex,
+      difficulty: map.difficulty,
+      targetScore,
+      kills: this.kills,
+      timeLeft: win ? Math.max(0, this.timeLeft) : 0,
+    });
   }
 
   #result() {
@@ -355,6 +456,8 @@ export class Game {
       accuracy: this.shotsFired > 0 ? (this.shotsHit / this.shotsFired) * 100 : 0,
       thermalUses: this.thermalUses,
       mapName: `${this.world.map.name}`,
+      level: this.progress.level,
+      money: this.progress.money,
     };
   }
 
@@ -384,6 +487,35 @@ export class Game {
     // NOR / THR のマルチパス合成
     this.postfx.render(dt, this.scene, this.camera, this.thermal);
   };
+
+  /** タイトルの所持金・レベル表示を更新する */
+  #refreshTitleProfile() {
+    this.screens.updateProfile(this.progress);
+  }
+
+  /** 画面下のトースト（解放・失敗の通知） */
+  #toast(text, kind = 'ok', ms = 1800) {
+    let el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.className = 'toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.className = `toast show ${kind}`;
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      el.className = 'toast';
+    }, ms);
+  }
+
+  /** ハンガーを開く（タイトル・リザルトから） */
+  openHangar() {
+    this.audio.init();
+    this.audio.hit();
+    this.hangar.open();
+  }
 
   /** タイトルで選んだマップを背景に反映する */
   previewMap(index) {
@@ -434,7 +566,7 @@ export class Game {
     this.fireRequested = false;
     if (wantsFire && this.cooldown <= 0 && this.drone.alive) {
       this.#fireRocket();
-      this.cooldown = CONFIG.weapon.fireCooldown;
+      this.cooldown = this.loadout.weaponStats.fireCooldown;
     }
 
     // ── ロケット
@@ -477,7 +609,7 @@ export class Game {
       score: this.score,
       remaining: aliveCount,
       timeLeft: this.timeLeft,
-      cooldownRatio: this.cooldown / CONFIG.weapon.fireCooldown,
+      cooldownRatio: this.cooldown / this.loadout.weaponStats.fireCooldown,
       fpv: this.rig.isFpv,
       locked: this.locked,
     });
@@ -500,7 +632,7 @@ export class Game {
     const dir = this.drone.forward;
     this.rockets.fire(origin, dir, this.drone.velocity);
     this.shotsFired++;
-    this.cooldown = CONFIG.weapon.fireCooldown;
+    this.cooldown = this.loadout.weaponStats.fireCooldown;
 
     // 反動（わずかに後ろへ）
     this.drone.velocity.addScaledVector(dir, -1.6);
@@ -514,23 +646,49 @@ export class Game {
    * @returns {'hit'|'none'}
    */
   #rocketImpact(pos, prev) {
+    const w = this.loadout.weaponStats;
+    let anyHit = false;
+
+    // 直撃した目標
     for (const t of this.targets) {
       if (!t.alive) continue;
       if (t.segmentHit(prev, pos, 0.6)) {
-        const res = t.damage(CONFIG.weapon.damage);
         this.shotsHit++;
-        this.effects.hit(pos, 0.9);
-        this.audio.hit();
-
-        if (res === 'destroyed') {
-          this.#onTargetDestroyed(t);
-        } else {
-          this.rig.addShake(0.35);
-        }
-        return 'hit';
+        this.#damageTarget(t, w.damage, pos);
+        anyHit = true;
+        break;
       }
     }
-    return 'none';
+
+    // 爆風（榴弾）：直撃地点から blastRadius 内の目標にもダメージ（設計書 §13.4）
+    if (anyHit && w.blastRadius > 0) {
+      for (const t of this.targets) {
+        if (!t.alive) continue;
+        const d = t.position.distanceTo(pos);
+        if (d < w.blastRadius + t.radius) {
+          // 距離減衰（中心ほど強い）
+          const falloff = 1 - Math.min(1, d / (w.blastRadius + t.radius));
+          const dmg = Math.max(1, Math.round(w.damage * (0.4 + falloff * 0.6)));
+          this.#damageTarget(t, dmg, t.position.clone().setY(3));
+        }
+      }
+      this.effects.explosion(_blastVec.copy(pos), 1.4);
+      this.audio.explosion(1.1);
+    }
+
+    return anyHit ? 'hit' : 'none';
+  }
+
+  /** 目標にダメージを与え、破壊時の処理をまとめる */
+  #damageTarget(t, amount, hitPos) {
+    const res = t.damage(amount);
+    this.effects.hit(hitPos, 0.9);
+    this.audio.hit();
+    if (res === 'destroyed') {
+      this.#onTargetDestroyed(t);
+    } else {
+      this.rig.addShake(0.35);
+    }
   }
 
   #onTargetDestroyed(t) {
@@ -625,4 +783,5 @@ export class Game {
 }
 
 const _tmpDir = new THREE.Vector3();
+const _blastVec = new THREE.Vector3();
 const _tmpV = new THREE.Vector3();

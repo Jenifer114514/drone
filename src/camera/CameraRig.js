@@ -19,10 +19,16 @@ const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _m4 = new THREE.Matrix4();
 
 export class CameraRig {
-  /** @param {THREE.PerspectiveCamera} camera @param {import('../world/World.js').World} world */
-  constructor(camera, world) {
+  /**
+   * @param {THREE.PerspectiveCamera} camera
+   * @param {import('../world/World.js').World} world
+   * @param {object} [cameraConfig] resolveLoadout().camera（光学で FOV が変わる）
+   */
+  constructor(camera, world, cameraConfig) {
     this.camera = camera;
     this.world = world;
+    /** 光学装備で変化するカメラ設定 */
+    this.conf = cameraConfig ?? CONFIG.camera;
 
     /** 0 = 三人称, 1 = FPV */
     this.blend = 0;
@@ -30,7 +36,7 @@ export class CameraRig {
 
     this.position = new THREE.Vector3();
     this.quaternion = new THREE.Quaternion();
-    this.fov = CONFIG.camera.fovChase;
+    this.fov = this.conf.fovChase;
 
     this.chasePos = new THREE.Vector3();
     this.chaseQuat = new THREE.Quaternion();
@@ -67,7 +73,7 @@ export class CameraRig {
    * @param {import('../entities/Drone.js').Drone} drone
    */
   update(dt, drone) {
-    const c = CONFIG.camera;
+    const c = this.conf;
 
     // ── ブレンド係数（切替は 0.45s 程度で滑らかに）
     const bStep = 1 - Math.exp(-c.blendSpeed * dt);
@@ -99,7 +105,7 @@ export class CameraRig {
     // ── シェイク（減衰振動）
     if (this.shake > 0.001) {
       this.shakeTime += dt;
-      this.shake = Math.max(0, this.shake - this.shake * CONFIG.camera.shake.decay * dt - 0.02 * dt);
+      this.shake = Math.max(0, this.shake - this.shake * (this.conf.shake?.decay ?? 5.5) * dt - 0.02 * dt);
       const s = this.shake;
       const t = this.shakeTime * 42;
       // 単純なノイズ（サイン合成）で十分リアルに見える
@@ -121,7 +127,7 @@ export class CameraRig {
 
   // ───────────────────────── 三人称 ─────────────────────────
   #evalChase(drone, dt) {
-    const c = CONFIG.camera.chase;
+    const c = this.conf.chase;
 
     // 注視点：機体の少し前方
     const look = _v1.copy(drone.position).addScaledVector(drone.forward, c.lookAhead);
@@ -192,6 +198,11 @@ export class CameraRig {
    */
   aimDirection(drone, out = new THREE.Vector3()) {
     return out.copy(drone.forward);
+  }
+
+  /** 光学装備の変更を反映する */
+  setCameraConfig(cameraConfig) {
+    this.conf = cameraConfig;
   }
 
   reset() {

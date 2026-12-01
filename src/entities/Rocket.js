@@ -16,10 +16,17 @@ const BODY_GEO = () => {
 };
 
 export class RocketPool {
-  /** @param {THREE.Scene} scene @param {import('../core/Assets.js').Assets} assets */
-  constructor(scene, assets) {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {import('../core/Assets.js').Assets} assets
+   * @param {object} [weaponStats] resolveLoadout().weaponStats（未指定なら CONFIG の基準値）
+   */
+  constructor(scene, assets, weaponStats) {
     this.scene = scene;
-    const n = CONFIG.weapon.poolSize;
+    /** 実効ステータス（武装・弾頭で変化する） */
+    this.stats = weaponStats ?? { ...CONFIG.weapon, blastRadius: 0 };
+    // weaponStats.poolSize は解決済みの絶対値（ここで倍率を掛けない）
+    const n = Math.max(8, Math.round(weaponStats?.poolSize ?? CONFIG.weapon.poolSize));
 
     const bodyMat = assets.material('rocketBody', () =>
       new THREE.MeshStandardMaterial({ color: 0xcfd8dd, roughness: 0.4, metalness: 0.7, emissive: 0x140404, emissiveIntensity: 1 }),
@@ -73,7 +80,7 @@ export class RocketPool {
    * @param {THREE.Vector3} [inheritedVel] 機体の速度（慣性を引き継ぐ）
    */
   fire(origin, dir, inheritedVel) {
-    const w = CONFIG.weapon;
+    const w = this.stats;
     const item = this.items[this.cursor];
     this.cursor = (this.cursor + 1) % this.items.length;
 
@@ -105,7 +112,7 @@ export class RocketPool {
    * @param {import('./Effects.js').Effects} fx
    */
   update(dt, onImpact, fx) {
-    const g = CONFIG.weapon.rocketGravity;
+    const g = this.stats.rocketGravity ?? CONFIG.weapon.rocketGravity;
     for (const r of this.items) {
       if (!r.active) continue;
 
@@ -146,6 +153,14 @@ export class RocketPool {
   reset() {
     for (const r of this.items) this.#kill(r);
     this.spawned = 0;
+  }
+
+  /** 装備変更で作り直すときに呼ぶ（メッシュをシーンから外す） */
+  dispose() {
+    for (const r of this.items) {
+      this.scene.remove(r.mesh);
+    }
+    this.items.length = 0;
   }
 }
 
