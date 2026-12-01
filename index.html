@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#060d12" />
+    <title>DRONE STRIKE</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <!-- ───────────────── HUD ───────────────── -->
+    <div id="hud" class="hidden" aria-hidden="true">
+      <!-- 目標マーカー（JS が追加/削除する） -->
+      <div id="markers"></div>
+
+      <!-- 中央クロスヘア -->
+      <div id="crosshair">
+        <svg viewBox="0 0 100 100" width="100" height="100">
+          <circle class="xh-ring" cx="50" cy="50" r="34" />
+          <circle class="xh-cd" cx="50" cy="50" r="34" />
+          <path class="xh-dot" d="M50 46.5 v7 M46.5 50 h7" />
+          <path class="xh-tick" d="M50 6 v10 M50 84 v10 M6 50 h10 M84 50 h10" />
+        </svg>
+      </div>
+
+      <!-- 左上：ステータス -->
+      <div id="status" class="panel">
+        <div class="row">
+          <span class="k">HULL</span>
+          <div class="bar"><i id="hpbar"></i></div>
+          <span class="v" id="hpval">100</span>
+        </div>
+        <div class="row">
+          <span class="k">BOOST</span>
+          <div class="bar thin"><i id="boostbar" class="warn"></i></div>
+        </div>
+      </div>
+
+      <!-- 右上：ミッション情報 -->
+      <div id="mission" class="panel">
+        <div class="line"><span class="k">SCORE</span><span class="v big" id="score">0</span></div>
+        <div class="line"><span class="k">TARGETS</span><span class="v" id="targets">8</span></div>
+        <div class="line"><span class="k">TIME</span><span class="v" id="time">2:30</span></div>
+      </div>
+
+      <!-- 左下：飛行情報 -->
+      <div id="flight" class="panel">
+        <div class="line"><span class="k">ALT</span><span class="v" id="alt">0 m</span></div>
+        <div class="line"><span class="k">SPD</span><span class="v" id="spd">0 m/s</span></div>
+        <div class="line"><span class="k">VIEW</span><span class="v" id="view">CHASE</span></div>
+        <div class="line"><span class="k">ACFT</span><span class="v" id="acft">HUNTER</span></div>
+        <div class="line"><span class="k">WIND</span><span class="v gust" id="gust">—</span></div>
+      </div>
+
+      <!-- 画面端の被弾演出 -->
+      <div id="vignette"></div>
+
+      <!-- 中央下のアナウンス -->
+      <div id="announce"></div>
+    </div>
+
+    <!-- ───────────────── タイトル ───────────────── -->
+    <div id="title" class="screen">
+      <div class="inner">
+        <!-- 進行状況（設計書 §13.7） -->
+        <div id="titleProfile" class="profile">
+          <span class="pf-level" id="pfLevel">Lv 1</span>
+          <span class="pf-bar"><i id="pfExpBar"></i></span>
+          <span class="pf-exp" id="pfExp">0 / 120</span>
+          <span class="pf-money" id="pfMoney">0 CR</span>
+        </div>
+        <p class="eyebrow">QUADROTOR STRIKE SIMULATOR</p>
+        <h1>DRONE<span>STRIKE</span></h1>
+        <p class="lead">
+          都市上空へ侵入し、レーダー施設・対空砲・補給拠点を破壊せよ。<br />
+          全目標を 2 分 30 秒以内に潰せばミッション成功。
+        </p>
+        <div id="mapList" class="maplist" role="listbox" aria-label="マップ選択"></div>
+
+        <div class="keys">
+          <div><span class="kicon">◐</span><span>左スティック … 移動（倒すほど速い）</span></div>
+          <div><span class="kicon">◎</span><span>右スティック … 視線・照準</span></div>
+          <div><span class="kicon">◉</span><span>FIRE … ロケット（押しっぱなしで連射）</span></div>
+          <div><span class="kicon">▲▼</span><span>上昇 / 下降</span></div>
+          <div><span class="kicon">⤢</span><span>三人称 / FPV 切替</span></div>
+          <div><span class="kicon">◎</span><span><b>CAM … NOR（通常）/ THR（サーマル）</b></span></div>
+        </div>
+        <div class="title-actions">
+          <button id="startBtn" class="cta">DEPLOY</button>
+          <button id="hangarBtn" class="cta ghost">HANGAR</button>
+        </div>
+        <p class="hint">イヤホン推奨 ・ ⏸ でいつでも一時停止できます</p>
+      </div>
+    </div>
+
+    <!-- ───────────────── 結果 ───────────────── -->
+    <div id="result" class="screen hidden">
+      <div class="inner">
+        <p class="eyebrow" id="resultEyebrow">MISSION</p>
+        <h1 id="resultTitle">COMPLETE</h1>
+        <!-- 報酬（設計書 §13.2） -->
+        <div id="reward" class="reward">
+          <div class="rw-row">
+            <span class="rw-k">獲得資金</span><span class="rw-v money" id="rwMoney">+0 CR</span>
+          </div>
+          <div class="rw-row">
+            <span class="rw-k">EXP</span><span class="rw-v exp" id="rwExp">+0</span>
+          </div>
+          <div class="rw-total">
+            <span id="rwTotalMoney">0 CR</span>
+            <span id="rwLevel">Lv 1</span>
+          </div>
+          <div id="rwLevelUp" class="rw-levelup hidden">LEVEL UP!</div>
+          <div id="rwFirst" class="rw-first hidden">FIRST CLEAR +400 CR</div>
+        </div>
+
+        <div class="scoreboard">
+          <div class="line"><span class="k">MAP</span><span class="v" id="rsMap">—</span></div>
+          <div class="line"><span class="k">SCORE</span><span class="v big" id="rsScore">0</span></div>
+          <div class="line"><span class="k">DESTROYED</span><span class="v" id="rsKills">0</span></div>
+          <div class="line"><span class="k">TIME</span><span class="v" id="rsTime">0:00</span></div>
+          <div class="line"><span class="k">ACCURACY</span><span class="v" id="rsAcc">0%</span></div>
+          <div class="line"><span class="k">THERMAL USES</span><span class="v" id="rsThr">0</span></div>
+        </div>
+        <div class="title-actions">
+          <button id="retryBtn" class="cta">RETRY</button>
+          <button id="resultHangarBtn" class="cta ghost">HANGAR</button>
+          <button id="changeMapBtn" class="cta ghost">CHANGE MAP</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────────────── ハンガー（機体・装備） ───────────────── -->
+    <div id="hangar" class="screen hangar hidden">
+      <div class="hg-inner">
+        <header class="hg-head">
+          <div class="hg-title-block">
+            <p class="eyebrow">HANGAR</p>
+            <h2>機体・装備</h2>
+          </div>
+          <div class="hg-wallet">
+            <span class="hg-level" id="hgLevel">Lv 1</span>
+            <span class="hg-money" id="hgMoney">0 CR</span>
+            <span class="hg-expwrap">
+              <span class="hg-expbar"><i id="hgExpBar"></i></span>
+              <span class="hg-exptext" id="hgExpText">0 / 120 EXP</span>
+            </span>
+          </div>
+          <button id="hgClose" class="hg-close" type="button" aria-label="閉じる">✕</button>
+        </header>
+
+        <nav id="hgTabs" class="hg-tabs"></nav>
+        <div id="hgList" class="hg-list"></div>
+      </div>
+    </div>
+
+    <!-- ポーズ -->
+    <div id="paused" class="screen hidden">
+      <div class="inner">
+        <h1>PAUSED</h1>
+        <p class="hint">タップで再開</p>
+        <button id="pauseMapBtn" class="cta ghost" type="button">CHANGE MAP</button>
+      </div>
+    </div>
+
+    <!-- ───────────────── タッチ操作 UI（設計書 §3.1） ───────────────── -->
+    <div id="touchui" class="hidden" aria-hidden="true">
+      <!-- 左：移動スティック -->
+      <div id="stickMove" class="stick">
+        <div class="ring"></div>
+        <div id="knobMove" class="knob">MOVE</div>
+      </div>
+      <!-- 右：視線スティック（見えるのはガイドのみ） -->
+      <div id="stickLook" class="stick look">
+        <div class="ring"></div>
+        <div id="knobLook" class="knob">AIM</div>
+      </div>
+
+      <!-- ボタン群 -->
+      <button id="btnFire" class="btn fire" data-action="fire" aria-label="発射">
+        <span class="ico">◉</span><span class="lbl">FIRE</span>
+      </button>
+
+      <div class="btn-col" data-col="lift">
+        <button id="btnUp" class="btn small" data-action="up" aria-label="上昇">▲</button>
+        <button id="btnDown" class="btn small" data-action="down" aria-label="下降">▼</button>
+      </div>
+
+      <div class="btn-col" data-col="mode">
+        <button id="btnView" class="btn small mode" data-action="view">
+          <span class="lbl">3RD</span>
+        </button>
+        <button id="btnCam" class="btn small mode" data-action="cam">
+          <span class="lbl">NOR</span>
+        </button>
+      </div>
+
+      <button id="btnPause" class="btn tiny" data-action="pause" aria-label="ポーズ">❙❙</button>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

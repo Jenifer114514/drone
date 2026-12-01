@@ -1,0 +1,19 @@
+{
+  "name": "drone-strike",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ドローンで目標を攻撃する 3D アーケードゲーム（三人称 / FPV 切替）",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  }
+}
