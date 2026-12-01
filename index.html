@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>DRONE STRIKE</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <!-- ───────────────── HUD ───────────────── -->
+    <div id="hud" class="hidden" aria-hidden="true">
+      <!-- 目標マーカー（JS が追加/削除する） -->
+      <div id="markers"></div>
+
+      <!-- 中央クロスヘア -->
+      <div id="crosshair">
+        <svg viewBox="0 0 100 100" width="100" height="100">
+          <circle class="xh-ring" cx="50" cy="50" r="34" />
+          <circle class="xh-cd" cx="50" cy="50" r="34" />
+          <path class="xh-dot" d="M50 46.5 v7 M46.5 50 h7" />
+          <path class="xh-tick" d="M50 6 v10 M50 84 v10 M6 50 h10 M84 50 h10" />
+        </svg>
+      </div>
+
+      <!-- 左上：ステータス -->
+      <div id="status" class="panel">
+        <div class="row">
+          <span class="k">HULL</span>
+          <div class="bar"><i id="hpbar"></i></div>
+          <span class="v" id="hpval">100</span>
+        </div>
+        <div class="row">
+          <span class="k">BOOST</span>
+          <div class="bar thin"><i id="boostbar" class="warn"></i></div>
+        </div>
+      </div>
+
+      <!-- 右上：ミッション情報 -->
+      <div id="mission" class="panel">
+        <div class="line"><span class="k">SCORE</span><span class="v big" id="score">0</span></div>
+        <div class="line"><span class="k">TARGETS</span><span class="v" id="targets">8</span></div>
+        <div class="line"><span class="k">TIME</span><span class="v" id="time">2:30</span></div>
+      </div>
+
+      <!-- 左下：飛行情報 -->
+      <div id="flight" class="panel">
+        <div class="line"><span class="k">ALT</span><span class="v" id="alt">0 m</span></div>
+        <div class="line"><span class="k">SPD</span><span class="v" id="spd">0 m/s</span></div>
+        <div class="line"><span class="k">VIEW</span><span class="v" id="view">CHASE</span></div>
+      </div>
+
+      <!-- 画面端の被弾演出 -->
+      <div id="vignette"></div>
+
+      <!-- 中央下のアナウンス -->
+      <div id="announce"></div>
+    </div>
+
+    <!-- ───────────────── タイトル ───────────────── -->
+    <div id="title" class="screen">
+      <div class="inner">
+        <p class="eyebrow">QUADROTOR STRIKE SIMULATOR</p>
+        <h1>DRONE<span>STRIKE</span></h1>
+        <p class="lead">
+          都市上空へ侵入し、レーダー施設・対空砲・補給拠点を破壊せよ。<br />
+          全目標を 2 分 30 秒以内に潰せばミッション成功。
+        </p>
+        <div class="keys">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>移動</span></div>
+          <div><kbd>Space</kbd><kbd>Ctrl</kbd><span>上昇 / 下降</span></div>
+          <div><kbd>Mouse</kbd><kbd>←→↑↓</kbd><span>視点</span></div>
+          <div><kbd>Shift</kbd><span>ブースト</span></div>
+          <div><kbd> Click </kbd><kbd>F</kbd><span>ロケット発射</span></div>
+          <div><kbd>C</kbd><span>三人称 / FPV 切替</span></div>
+        </div>
+        <button id="startBtn" class="cta">CLICK TO DEPLOY</button>
+        <p class="hint">Esc でポーズ解除・マウス操作に再フォーカス</p>
+      </div>
+    </div>
+
+    <!-- ───────────────── 結果 ───────────────── -->
+    <div id="result" class="screen hidden">
+      <div class="inner">
+        <p class="eyebrow" id="resultEyebrow">MISSION</p>
+        <h1 id="resultTitle">COMPLETE</h1>
+        <div class="scoreboard">
+          <div class="line"><span class="k">SCORE</span><span class="v big" id="rsScore">0</span></div>
+          <div class="line"><span class="k">DESTROYED</span><span class="v" id="rsKills">0</span></div>
+          <div class="line"><span class="k">TIME</span><span class="v" id="rsTime">0:00</span></div>
+          <div class="line"><span class="k">ACCURACY</span><span class="v" id="rsAcc">0%</span></div>
+        </div>
+        <button id="retryBtn" class="cta">R — REDEPLOY</button>
+      </div>
+    </div>
+
+    <!-- ポーズ -->
+    <div id="paused" class="screen hidden">
+      <div class="inner">
+        <h1>PAUSED</h1>
+        <p class="hint">クリックで再開</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

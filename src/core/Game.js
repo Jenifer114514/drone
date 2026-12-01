@@ -1,0 +1,473 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config.js';
+import { Assets } from './Assets.js';
+import { Input } from './Input.js';
+import { Audio } from './Audio.js';
+import { World } from '../world/World.js';
+import { Target } from '../world/Target.js';
+import { Drone } from '../entities/Drone.js';
+import { RocketPool, BulletPool } from '../entities/Rocket.js';
+import { Effects } from '../entities/Effects.js';
+import { CameraRig } from '../camera/CameraRig.js';
+import { Hud } from '../ui/Hud.js';
+import { Screens } from '../ui/Screens.js';
+
+/**
+ * Game — 状態機械（design §2, §7）とメインループ。
+ *
+ *    title ──start──▶ playing ──全滅──▶ won
+ *                       │  └──撃墜/時間切れ──▶ lost
+ *                       └──Esc──▶ paused（ポインタロック解除）
+ *    won / lost ──R──▶ playing
+ *
+ * すべてのサブシステムはこのクラスが所有し、明示的に update 順序を決める。
+ * （Three.js の自動更新に頼らないことで、当たり判定と描画の順序を保証する）
+ */
+export class Game {
+  /** @param {HTMLElement} container */
+  constructor(container) {
+    this.container = container;
+    this.state = 'title';
+
+    // ── レンダラ
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(
+      CONFIG.camera.fovChase,
+      window.innerWidth / window.innerHeight,
+      CONFIG.camera.near,
+      CONFIG.camera.far,
+    );
+
+    // ── サブシステム
+    this.assets = new Assets();
+    this.world = new World(this.scene, this.assets);
+    this.drone = new Drone(this.assets);
+    this.scene.add(this.drone.object);
+    this.effects = new Effects(this.scene, 1400);
+    this.rockets = new RocketPool(this.scene, this.assets);
+    this.bullets = new BulletPool(this.scene, this.assets);
+    this.rig = new CameraRig(this.camera, this.world);
+    this.input = new Input(this.renderer.domElement);
+    this.audio = new Audio();
+    this.hud = new Hud();
+    this.screens = new Screens();
+
+    /** @type {Target[]} */
+    this.targets = [];
+    this.score = 0;
+    this.kills = 0;
+    this.timeLeft = CONFIG.game.timeLimit;
+    this.shotsFired = 0;
+    this.shotsHit = 0;
+    this.cooldown = 0;
+    this.locked = false;
+    this.hitStop = 0;
+
+    this.clock = new THREE.Clock();
+    this.raf = 0;
+
+    this.#wireEvents();
+    this.#buildTargets();
+
+    // タイトル画面の背景として街を回しておく（被写体があると世界観が伝わる）
+    this.titleSpin = 0;
+    this.screens.showTitle();
+
+    window.addEventListener('resize', this.#onResize);
+    this.#loop();
+  }
+
+  // ───────────────────────── セットアップ ─────────────────────────
+  #buildTargets() {
+    for (const t of this.targets) {
+      this.scene.remove(t.object);
+    }
+    this.targets = this.world.targetSpawns.slice(0, CONFIG.game.maxTargets).map((s) => {
+      const t = new Target(s.type, s.x, s.z, this.assets);
+      this.scene.add(t.object);
+      return t;
+    });
+    this.totalTargets = this.targets.length;
+  }
+
+  #wireEvents() {
+    this.input.on('toggleView', () => {
+      if (this.state !== 'playing') return;
+      const next = !this.rig.isFpv;
+      this.rig.setMode(next);
+      this.audio.hit();
+      this.hud.announce(next ? 'FPV CAMERA' : 'CHASE CAMERA', '', 0.9);
+    });
+
+    this.input.on('restart', () => {
+      if (this.state === 'won' || this.state === 'lost') this.restart();
+      else if (this.state === 'title') this.start();
+    });
+
+    this.input.on('unlock', () => {
+      if (this.state === 'playing') {
+        this.state = 'paused';
+        this.screens.showPaused(true);
+        this.input.enabled = false;
+      }
+    });
+
+    this.input.on('fire', () => {
+      // 実際の発射は update 内でクールダウンを見て行う（入力の取りこぼしを防ぐ）
+      this.fireRequested = true;
+    });
+
+    this.screens.startBtn.addEventListener('click', () => this.start());
+    this.screens.retryBtn.addEventListener('click', () => this.restart());
+
+    // ポーズ画面クリックで再開
+    this.screens.paused.addEventListener('click', () => this.resume());
+  }
+
+  #onResize = () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  };
+
+  // ───────────────────────── 状態遷移 ─────────────────────────
+  async start() {
+    this.audio.init();
+    this.#resetRun();
+    this.screens.hideAll();
+    this.hud.show();
+    this.hud.announce('MISSION START', 'good', 2.0);
+    this.state = 'playing';
+    this.input.enabled = true;
+    await this.input.requestLock();
+    if (!this.input.locked) {
+      // ポインタロックが取れない環境（iframe 等）でもキーボードで遊べるようにする
+      this.hud.announce('CLICK TO ENABLE MOUSE LOOK', '', 3);
+    }
+  }
+
+  resume() {
+    this.screens.showPaused(false);
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.input.requestLock();
+  }
+
+  restart() {
+    this.#resetRun();
+    this.screens.hideAll();
+    this.hud.show();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.audio.init();
+    this.hud.announce('REDEPLOYED', 'good', 1.6);
+    this.input.requestLock();
+  }
+
+  #resetRun() {
+    this.score = 0;
+    this.kills = 0;
+    this.timeLeft = CONFIG.game.timeLimit;
+    this.shotsFired = 0;
+    this.shotsHit = 0;
+    this.cooldown = 0;
+    this.hitStop = 0;
+
+    this.#buildTargets();
+    this.drone.reset();
+    this.rockets.reset();
+    this.bullets.reset();
+    this.effects.reset();
+    this.rig.reset();
+    this.hud.reset(this.targets);
+
+    // 初期位置と向き：都市中心方向を向いてスポーン
+    this.drone.yaw = Math.atan2(CONFIG.drone.spawn.x, CONFIG.drone.spawn.z);
+    this.rig.update(1 / 60, this.drone);
+  }
+
+  #win() {
+    this.state = 'won';
+    this.input.enabled = false;
+    this.hud.hide();
+    document.exitPointerLock?.();
+    this.audio.destroyed();
+    this.screens.showResult(this.#result(), true);
+  }
+
+  #lose() {
+    this.state = 'lost';
+    this.input.enabled = false;
+    this.hud.hide();
+    document.exitPointerLock?.();
+    this.screens.showResult(this.#result(), false);
+  }
+
+  #result() {
+    const used = CONFIG.game.timeLimit - Math.max(0, this.timeLeft);
+    return {
+      score: this.score,
+      kills: this.kills,
+      total: this.totalTargets,
+      timeUsed: used,
+      accuracy: this.shotsFired > 0 ? (this.shotsHit / this.shotsFired) * 100 : 0,
+    };
+  }
+
+  // ───────────────────────── メインループ ─────────────────────────
+  #loop = () => {
+    this.raf = requestAnimationFrame(this.#loop);
+    // タブ復帰時に巨大な dt が来るのを防ぐ（最大 1/20 秒）
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+
+    if (this.state === 'playing') {
+      this.#update(dt);
+    } else if (this.state === 'title') {
+      this.#updateTitle(dt);
+    } else if (this.state === 'paused') {
+      // ポーズ中もカメラは静止、HUD はそのまま
+      this.rig.update(dt * 0.2, this.drone);
+    } else {
+      // 勝敗画面：残骸の煙だけ進める
+      this.effects.update(dt);
+      this.drone.update(dt, this.input);
+      this.rig.update(dt, this.drone);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  #updateTitle(dt) {
+    // タイトル用のゆっくりしたシネマティック
+    this.titleSpin += dt * 0.055;
+    const r = 210;
+    const t = this.titleSpin;
+    this.camera.position.set(Math.cos(t) * r, 108 + Math.sin(t * 0.7) * 16, Math.sin(t) * r);
+    this.camera.lookAt(0, 18, 0);
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
+    this.effects.update(dt);
+    for (const tg of this.targets) {
+      tg.update(dt, this.drone.position, this.drone.velocity, false, () => {});
+    }
+  }
+
+  #update(dt) {
+    // ヒットストップ（目標破壊時に一瞬だけ時間を止めて手応えを出す）
+    if (this.hitStop > 0) {
+      this.hitStop -= dt;
+      dt *= 0.18;
+    }
+
+    // ── 時間
+    this.timeLeft -= dt;
+    if (this.timeLeft <= 0) {
+      this.timeLeft = 0;
+      this.#lose();
+      return;
+    }
+
+    // ── 入力 → 機体
+    this.drone.update(dt, this.input);
+
+    // ── 射撃
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    const wantsFire = this.input.firing || this.fireRequested;
+    this.fireRequested = false;
+    if (wantsFire && this.cooldown <= 0 && this.drone.alive) {
+      this.#fireRocket();
+      this.cooldown = CONFIG.weapon.fireCooldown;
+    }
+
+    // ── ロケット
+    this.rockets.update(dt, (pos, prev) => this.#rocketImpact(pos, prev), this.effects);
+
+    // ── 敵弾
+    const bulletHit = this.bullets.update(dt, this.drone.position, CONFIG.drone.radius, this.effects);
+    if (bulletHit && this.drone.alive) {
+      this.#droneDamaged(CONFIG.targets.aa.bulletDamage);
+    }
+
+    // ── 目標
+    const lockedTarget = this.#findLockedTarget();
+    this.locked = lockedTarget !== null;
+    for (const t of this.targets) {
+      t.update(
+        dt,
+        this.drone.position,
+        this.drone.velocity,
+        this.drone.alive,
+        (muzzle, droneVel) => {
+          this.bullets.fire(muzzle, this.drone.position, droneVel);
+          this.audio.aafire(muzzle.distanceTo(this.drone.position));
+        },
+      );
+    }
+
+    // ── エフェクト
+    this.effects.update(dt);
+
+    // ── カメラ
+    this.rig.update(dt, this.drone);
+
+    // ── HUD
+    const aliveCount = this.targets.filter((t) => t.alive).length;
+    this.hud.update(dt, {
+      drone: this.drone,
+      camera: this.camera,
+      targets: this.targets,
+      score: this.score,
+      remaining: aliveCount,
+      timeLeft: this.timeLeft,
+      cooldownRatio: this.cooldown / CONFIG.weapon.fireCooldown,
+      fpv: this.rig.isFpv,
+      locked: this.locked,
+    });
+
+    // ── 撃墜判定
+    if (!this.drone.alive) {
+      this.#lose();
+      return;
+    }
+    // ── 勝利判定
+    if (aliveCount === 0) {
+      this.score += Math.round(this.timeLeft) * 20; // タイムボーナス
+      this.#win();
+    }
+  }
+
+  // ───────────────────────── 戦闘 ─────────────────────────
+  #fireRocket() {
+    const origin = this.drone.muzzleWorld(new THREE.Vector3());
+    const dir = this.drone.forward;
+    this.rockets.fire(origin, dir, this.drone.velocity);
+    this.shotsFired++;
+    this.cooldown = CONFIG.weapon.fireCooldown;
+
+    // 反動（わずかに後ろへ）
+    this.drone.velocity.addScaledVector(dir, -1.6);
+    this.rig.addShake(0.28);
+    this.audio.launch();
+    this.effects.hit(origin, 0.25);
+  }
+
+  /**
+   * ロケットの命中判定（設計書 §5.1：線分 vs 球でトンネリング防止）
+   * @returns {'hit'|'none'}
+   */
+  #rocketImpact(pos, prev) {
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      if (t.segmentHit(prev, pos, 0.6)) {
+        const res = t.damage(CONFIG.weapon.damage);
+        this.shotsHit++;
+        this.effects.hit(pos, 0.9);
+        this.audio.hit();
+
+        if (res === 'destroyed') {
+          this.#onTargetDestroyed(t);
+        } else {
+          this.rig.addShake(0.35);
+        }
+        return 'hit';
+      }
+    }
+    return 'none';
+  }
+
+  #onTargetDestroyed(t) {
+    const p = new THREE.Vector3(t.position.x, 3, t.position.z);
+    this.effects.bigExplosion(p, t.type === 'SUPPLY' ? 2.8 : 2.2);
+    this.audio.explosion(1.6);
+    this.rig.addShake(t.type === 'SUPPLY' ? 1.5 : 1.1);
+    this.hitStop = 0.09;
+
+    this.score += t.score;
+    this.kills++;
+
+    if (t.type === 'SUPPLY') {
+      this.drone.heal(CONFIG.targets.supplyHeal);
+      this.audio.pickup();
+      this.hud.announce(`SUPPLY DESTROYED  +${t.score}  ·  HULL +${CONFIG.targets.supplyHeal}`, 'good', 1.8);
+    } else {
+      this.hud.announce(`${t.label} DESTROYED  +${t.score}`, 'good', 1.5);
+    }
+
+    // 地面の火災（鎮火しない残り火）
+    this.#groundFire(t.position);
+  }
+
+  #groundFire(position) {
+    // 一定時間、煙と炎を出し続ける簡易表現（数回に分けて放出）
+    let n = 0;
+    const spawn = () => {
+      if (n++ > 14) return;
+      const p = new THREE.Vector3(position.x + (Math.random() - 0.5) * 8, 1.2, position.z + (Math.random() - 0.5) * 8);
+      this.effects.explosion(p, 0.32);
+      setTimeout(spawn, 220 + Math.random() * 220);
+    };
+    spawn();
+  }
+
+  #droneDamaged(amount) {
+    const applied = this.drone.damage(amount);
+    if (!applied) return;
+    this.audio.damage();
+    this.hud.flashDamage(amount);
+    this.rig.addShake(0.9);
+    if (!this.drone.alive) {
+      this.effects.explosion(this.drone.position.clone(), 2.4);
+      this.audio.explosion(2);
+    }
+  }
+
+  /**
+   * 画面中央に近い目標（ロックオン表示用）
+   * @returns {Target|null}
+   */
+  #findLockedTarget() {
+    const camDir = _tmpDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    let best = null;
+    let bestDot = 0.985;
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      const to = _tmpV
+        .set(t.position.x, t.position.y + t.radius * 0.8, t.position.z)
+        .sub(this.camera.position);
+      const dist = to.length();
+      if (dist > 420) continue;
+      to.divideScalar(dist);
+      const dot = to.dot(camDir);
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('resize', this.#onResize);
+    this.input.dispose();
+    this.renderer.dispose();
+    this.assets.dispose();
+  }
+}
+
+const _tmpDir = new THREE.Vector3();
+const _tmpV = new THREE.Vector3();
