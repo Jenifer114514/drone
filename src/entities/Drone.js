@@ -37,6 +37,11 @@ export class Drone {
     this.tilt = 0;
     this.rotorSpin = 0;
     this.thrustPulse = 0;
+    // 実機の空力（設計書 §14.2）
+    this.elapsed = 0;
+    this.wind = new THREE.Vector3();
+    this.turnRate = 0;      // 実際の旋回レート（バンク旋回の計算用）
+    this.gustIntensity = 0; // 突風の強さ（映像の手ブレに効かせる）
 
     this.object = new THREE.Group();
     this.object.name = 'drone';
@@ -48,119 +53,262 @@ export class Drone {
     this.updateForward();
   }
 
-  // ───────────────────────── モデル ─────────────────────────
+  // ───────────────────────── モデル（設計書 §14.1） ─────────────────────────
+  /**
+   * 実機のプロポーションを再現する。
+   * look.style ごとに「アーム長・ローター径・ボディ形状」を変え、
+   * 実機らしいディテール（ジンバル・脚・アンテナ・プロペラのブラー）を付ける。
+   */
   #buildModel() {
-    const d = CONFIG.drone;
     const a = this.assets;
     const g = this.object;
     const look = this.look;
+    const style = look.style ?? 'quad-mid';
 
-    const bodyMat = a.metal(`droneBody:${look.body}`, look.body, { roughness: 0.4, metalness: 0.8 });
+    const armLen = look.armLength ?? 0.66;
+    const rotorR = look.rotorRadius ?? 0.7;
+    const bodyH = look.bodyHeight ?? 0.38;
+    const key = style; // キャッシュキー（機体形状ごとに 1 度だけ生成）
+
+    const bodyMat = a.metal(`droneBody:${look.body}`, look.body, { roughness: 0.42, metalness: 0.75 });
+    const darkMat = a.metal(`droneDark:${look.body}`, 0x0b0f14, { roughness: 0.6, metalness: 0.6 });
     const accentMat = a.emissive(`droneAccent:${look.accent}`, look.accent, 2.6);
-    const rotorMat = a.material('rotorDisc', () =>
-      new THREE.MeshBasicMaterial({ color: look.rotor, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }),
+    const glassMat = a.metal('sensorGlass', 0x0b1a22, { roughness: 0.1, metalness: 0.9 });
+
+    // プロペラ：実機の映像では回転ブラーでほぼ見えない（§14.1）
+    const propBlurMat = a.material(`propBlur:${look.rotor}`, () =>
+      new THREE.MeshBasicMaterial({
+        color: look.rotor, transparent: true, opacity: 0.16,
+        side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
+      }),
     );
-    const bladeMat = a.metal('rotorBlade', 0x9fd8e6, { roughness: 0.3, metalness: 0.6 });
+    const bladeMat = a.metal('rotorBlade', 0x8fa8b4, { roughness: 0.35, metalness: 0.5 });
 
-    // 中央ボディ（前後に細長い箱＋キャノピー）
-    const body = new THREE.Mesh(a.geometry('droneBody', () => new THREE.BoxGeometry(0.9, 0.42, 1.7)), bodyMat);
-    g.add(body);
+    // ── ボディ（形状はスタイルで変える）
+    if (style === 'fixed-wing') {
+      // 固定翼：細長い胴体＋主翼＋尾翼（ローターは推進プロペラとして尾部に）
+      const fuselage = new THREE.Mesh(
+        a.geometry('fwFuselage', () => new THREE.CylinderGeometry(0.16, 0.1, 2.4, 10)),
+        bodyMat,
+      );
+      fuselage.rotation.x = Math.PI / 2;
+      g.add(fuselage);
 
-    const canopy = new THREE.Mesh(a.geometry('droneCanopy', () => new THREE.SphereGeometry(0.52, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)), accentMat);
-    canopy.scale.set(0.95, 0.7, 1.4);
-    canopy.position.set(0, 0.14, -0.18);
-    g.add(canopy);
+      const nose = new THREE.Mesh(a.geometry('fwNose', () => new THREE.ConeGeometry(0.17, 0.55, 10)), bodyMat);
+      nose.rotation.x = -Math.PI / 2;
+      nose.position.z = -1.45;
+      g.add(nose);
 
-    // 機首のセンサー球（FPV カメラの位置を意識させる）
-    const sensor = new THREE.Mesh(a.geometry('droneSensor', () => new THREE.SphereGeometry(0.22, 16, 12)), a.metal('sensorGlass', 0x0b1a22, { roughness: 0.1, metalness: 0.9 }));
-    sensor.position.set(0, -0.18, -0.82);
-    g.add(sensor);
-    const sensorRing = new THREE.Mesh(a.geometry('sensorRing', () => new THREE.TorusGeometry(0.24, 0.035, 8, 20)), accentMat);
-    sensorRing.position.copy(sensor.position);
-    sensorRing.rotation.x = Math.PI / 2;
-    g.add(sensorRing);
+      const span = look.wingSpan ?? 2.6;
+      const wing = new THREE.Mesh(a.geometry('fwWing', () => new THREE.BoxGeometry(1, 0.07, 0.4)), bodyMat);
+      wing.scale.set(span, 1, 1);
+      wing.position.set(0, 0.06, -0.1);
+      g.add(wing);
 
-    // 4 本のアーム＋ローター
-    const armGeo = a.geometry('droneArm', () => new THREE.BoxGeometry(0.1, 0.08, 1.55));
-    const hubGeo = a.geometry('droneHub', () => new THREE.CylinderGeometry(0.13, 0.16, 0.18, 12));
-    const discGeo = a.geometry('rotorDiscMesh', () => new THREE.CircleGeometry(0.72, 24));
-    const bladeGeo = a.geometry('rotorBladeMesh', () => new THREE.BoxGeometry(1.36, 0.02, 0.1));
+      // 上反角（実機らしい V 字）
+      const wingL = new THREE.Mesh(a.geometry('fwWingL', () => new THREE.BoxGeometry(span * 0.5, 0.06, 0.42)), bodyMat);
+      wingL.position.set(-span * 0.25, 0.16, -0.1);
+      wingL.rotation.z = 0.1;
+      g.add(wingL);
+      const wingR = wingL.clone();
+      wingR.position.x = span * 0.25;
+      wingR.rotation.z = -0.1;
+      g.add(wingR);
+      wing.visible = false;
 
-    this.rotors = [];
-    const offsets = [
-      [0.62, -0.62],
-      [-0.62, -0.62],
-      [0.62, 0.62],
-      [-0.62, 0.62],
-    ];
-    for (const [x, z] of offsets) {
-      const arm = new THREE.Mesh(armGeo, bodyMat);
-      const len = Math.hypot(x, z);
-      arm.position.set(x * 0.5, 0, z * 0.5);
-      arm.scale.z = len / 1.55;
-      arm.lookAt(new THREE.Vector3(x, 0, z));
-      arm.rotateY(Math.PI);
-      this.object.add(arm);
+      const tail = new THREE.Mesh(a.geometry('fwTail', () => new THREE.BoxGeometry(0.85, 0.06, 0.28)), bodyMat);
+      tail.position.set(0, 0.1, 1.1);
+      g.add(tail);
+      const fin = new THREE.Mesh(a.geometry('fwFin', () => new THREE.BoxGeometry(0.06, 0.42, 0.3)), bodyMat);
+      fin.position.set(0, 0.3, 1.15);
+      g.add(fin);
 
-      const hub = new THREE.Mesh(hubGeo, bodyMat);
-      hub.position.set(x, 0.02, z);
-      g.add(hub);
+      // 尾部の推進プロペラ
+      const prop = new THREE.Group();
+      prop.position.set(0, 0, 1.28);
+      const pb = new THREE.Mesh(a.geometry('fwPropBlade', () => new THREE.BoxGeometry(0.7, 0.02, 0.07)), bladeMat);
+      prop.add(pb);
+      const disc = new THREE.Mesh(a.geometry('fwPropDisc', () => new THREE.CircleGeometry(0.36, 18)), propBlurMat);
+      prop.add(disc);
+      g.add(prop);
+      this.rotors = [prop];
 
-      const rotor = new THREE.Group();
-      rotor.position.set(x, 0.14, z);
+      // 首のジンバル
+      const sensor = new THREE.Mesh(a.geometry('gimbalBall', () => new THREE.SphereGeometry(0.17, 14, 10)), glassMat);
+      sensor.position.set(0, -0.16, -1.15);
+      g.add(sensor);
+      this.gimbal = sensor;
+    } else {
+      // ── マルチローター機：スタイルで太さ・長さを変える
+      const isHeavy = style === 'heavy';
+      const isFpv = style === 'fpv';
+      const isSmall = style === 'quad-small';
+      const bodyW = isHeavy ? 1.1 : isFpv ? 0.52 : isSmall ? 0.62 : 0.78;
+      const bodyD = isHeavy ? 1.9 : isFpv ? 0.72 : isSmall ? 1.25 : 1.55;
 
-      const blade = new THREE.Mesh(bladeGeo, bladeMat);
-      rotor.add(blade);
+      const body = new THREE.Mesh(
+        a.geometry(`droneBodyMesh:${style}`, () => new THREE.BoxGeometry(bodyW, bodyH, bodyD)),
+        bodyMat,
+      );
+      g.add(body);
 
-      const disc = new THREE.Mesh(discGeo, rotorMat);
-      disc.rotation.x = -Math.PI / 2;
-      disc.position.y = 0.02;
-      rotor.add(disc);
+      // 実機らしい「殻」の丸み（正面から見たときの印象）
+      const shell = new THREE.Mesh(
+        a.geometry(`droneShell:${style}`, () => new THREE.SphereGeometry(1, 14, 10)),
+        bodyMat,
+      );
+      shell.scale.set(bodyW * 0.52, bodyH * 0.55, bodyD * 0.42);
+      shell.position.y = bodyH * 0.18;
+      g.add(shell);
 
-      // ローター先端のライト
-      const tip = new THREE.Mesh(a.geometry('rotorTip', () => new THREE.SphereGeometry(0.045, 6, 5)), accentMat);
-      tip.position.set(0.66, 0, 0);
-      rotor.add(tip);
+      // バッテリーの張り出し（実機は背面が膨らむ）
+      const batt = new THREE.Mesh(
+        a.geometry(`droneBatt:${style}`, () => new THREE.BoxGeometry(bodyW * 0.72, bodyH * 0.5, bodyD * 0.5)),
+        darkMat,
+      );
+      batt.position.set(0, bodyH * 0.62, bodyD * 0.06);
+      g.add(batt);
 
-      g.add(rotor);
-      this.rotors.push(rotor);
+      // アーム＋ローター
+      const armGeo = a.geometry(`droneArm:${style}`, () => new THREE.BoxGeometry(isHeavy ? 0.16 : 0.09, 0.07, 1));
+      const hubGeo = a.geometry(`droneHub:${style}`, () => new THREE.CylinderGeometry(0.1, 0.13, 0.16, 10));
+      const discGeo = a.geometry(`propDisc:${style}`, () => new THREE.CircleGeometry(1, 20));
+      const bladeGeo = a.geometry(`propBlade:${style}`, () => new THREE.BoxGeometry(1, 0.015, 0.075));
+
+      this.rotors = [];
+      const offsets = [
+        [armLen, -armLen],
+        [-armLen, -armLen],
+        [armLen, armLen],
+        [-armLen, armLen],
+      ];
+      for (const [x, z] of offsets) {
+        const len = Math.hypot(x, z);
+
+        const arm = new THREE.Mesh(armGeo, bodyMat);
+        arm.position.set(x * 0.5, 0, z * 0.5);
+        arm.scale.z = len;
+        arm.lookAt(new THREE.Vector3(x, 0, z));
+        arm.rotateY(Math.PI);
+        g.add(arm);
+
+        const hub = new THREE.Mesh(hubGeo, darkMat);
+        hub.position.set(x, 0.01, z);
+        g.add(hub);
+
+        const rotor = new THREE.Group();
+        rotor.position.set(x, 0.09, z);
+
+        const blade = new THREE.Mesh(bladeGeo, bladeMat);
+        blade.scale.set(rotorR * 2, 1, 1);
+        rotor.add(blade);
+
+        // 回転ブラー（実機の映像らしく半透明の円盤に見える）
+        const disc = new THREE.Mesh(discGeo, propBlurMat);
+        disc.rotation.x = -Math.PI / 2;
+        disc.scale.setScalar(rotorR);
+        rotor.add(disc);
+
+        g.add(rotor);
+        this.rotors.push(rotor);
+      }
+
+      // ジンバルカメラ（実機の象徴。STRIKER は固定カメラなので省く）
+      if (look.gimbal) {
+        const mount = new THREE.Mesh(
+          a.geometry('gimbalMount', () => new THREE.BoxGeometry(0.16, 0.1, 0.16)),
+          darkMat,
+        );
+        mount.position.set(0, -bodyH * 0.55, -bodyD * 0.34);
+        g.add(mount);
+
+        const ball = new THREE.Mesh(a.geometry('gimbalBall', () => new THREE.SphereGeometry(0.17, 14, 10)), glassMat);
+        ball.position.set(0, -bodyH * 0.72, -bodyD * 0.38);
+        g.add(ball);
+
+        const ring = new THREE.Mesh(a.geometry('gimbalRing', () => new THREE.TorusGeometry(0.19, 0.022, 6, 16)), accentMat);
+        ring.position.copy(ball.position);
+        ring.rotation.x = Math.PI / 2;
+        g.add(ring);
+        this.gimbal = ball;
+      } else {
+        // FPV 機：機首に固定カメラ（上向きに傾ける）
+        const cam = new THREE.Mesh(a.geometry('fpvCam', () => new THREE.BoxGeometry(0.22, 0.18, 0.24)), darkMat);
+        cam.position.set(0, -0.06, -bodyD * 0.5);
+        cam.rotation.x = look.cameraTilt ?? 0.28;
+        g.add(cam);
+        const lens = new THREE.Mesh(a.geometry('fpvLens', () => new THREE.CylinderGeometry(0.07, 0.07, 0.06, 10)), accentMat);
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(0, -0.06, -bodyD * 0.5 - 0.14);
+        g.add(lens);
+        this.gimbal = cam;
+      }
+
+      // 脚（実機は着陸脚が付く）
+      if (look.legs) {
+        for (const sx of [-1, 1]) {
+          const leg = new THREE.Mesh(a.geometry('droneLeg', () => new THREE.CylinderGeometry(0.03, 0.03, bodyH * 1.1, 5)), darkMat);
+          leg.position.set(sx * bodyW * 0.4, -bodyH * 0.85, 0);
+          leg.rotation.z = sx * 0.18;
+          g.add(leg);
+          const foot = new THREE.Mesh(a.geometry('droneFoot', () => new THREE.BoxGeometry(0.18, 0.03, 0.12)), darkMat);
+          foot.position.set(sx * bodyW * 0.44, -bodyH * 1.35, 0);
+          g.add(foot);
+        }
+      }
+
+      // アンテナ（実機は 1〜3 本）
+      for (let i = 0; i < (look.antennas ?? 1); i++) {
+        const ant = new THREE.Mesh(a.geometry('droneAntenna', () => new THREE.CylinderGeometry(0.012, 0.012, 0.42, 4)), darkMat);
+        ant.position.set((i - (look.antennas - 1) / 2) * 0.18, bodyH * 0.9, bodyD * 0.34);
+        ant.rotation.x = -0.35;
+        g.add(ant);
+      }
+
+      // 武装ポッド（機体の性格を出す）
+      if (isFpv) {
+        // FPV 機：機首に「投下物」を載せる
+        const payload = new THREE.Mesh(a.geometry('fpvPayload', () => new THREE.BoxGeometry(0.2, 0.2, 0.3)), darkMat);
+        payload.position.set(0, -bodyH * 0.7, -0.05);
+        g.add(payload);
+      } else {
+        for (const sx of [-1, 1]) {
+          const tube = new THREE.Mesh(
+            a.geometry(`droneTube:${style}`, () => new THREE.CylinderGeometry(0.07, 0.09, bodyD * 0.55, 8)),
+            a.emissive('tube', 0x7a2222, 1.2),
+          );
+          tube.rotation.x = Math.PI / 2;
+          tube.position.set(sx * bodyW * 0.52, -bodyH * 0.45, 0);
+          g.add(tube);
+        }
+      }
     }
 
-    // 下部のペイロード（ロケットポッド）
-    const pod = new THREE.Mesh(a.geometry('dronePod', () => new THREE.CylinderGeometry(0.16, 0.2, 0.9, 10)), bodyMat);
-    pod.rotation.x = Math.PI / 2;
-    pod.position.set(0, -0.34, 0.1);
-    g.add(pod);
-    for (const sx of [-1, 1]) {
-      const tube = new THREE.Mesh(a.geometry('droneTube', () => new THREE.CylinderGeometry(0.09, 0.09, 0.95, 8)), a.emissive('tube', 0x7a2222, 1.2));
-      tube.rotation.x = Math.PI / 2;
-      tube.position.set(sx * 0.42, -0.3, 0);
-      g.add(tube);
-    }
-
-    // バッテリー残量に応じて点滅させる LED（被弾表現）
-    this.led = new THREE.Mesh(a.geometry('droneLed', () => new THREE.SphereGeometry(0.11, 10, 8)), a.emissive('droneLedRed', 0xff2a3a, 3));
-    this.led.position.set(0, 0.05, 0.92);
+    // 航行灯（実機：赤=左翼/後、緑=右翼/前）
+    this.led = new THREE.Mesh(a.geometry('droneLed', () => new THREE.SphereGeometry(0.075, 8, 6)), a.emissive('droneLedRed', 0xff2a3a, 3));
+    this.led.position.set(-(look.armLength ?? 0.6), 0.02, (look.armLength ?? 0.6) * 0.9);
     g.add(this.led);
+    const ledGreen = new THREE.Mesh(a.geometry('droneLedGreen', () => new THREE.SphereGeometry(0.065, 8, 6)), a.emissive('droneLedGreen', 0x2aff6a, 2.6));
+    ledGreen.position.set(look.armLength ?? 0.6, 0.02, (look.armLength ?? 0.6) * 0.9);
+    g.add(ledGreen);
 
-    // スロットル光（下向きの淡い光。低空での位置把握に）
+    // スロットル光（低空での位置把握用の演出）
     const thr = new THREE.Mesh(
-      a.geometry('thrustCone', () => new THREE.ConeGeometry(0.75, 1.9, 14, 1, true)),
-      a.glow('thrust', 0x34e3ff, 0.13),
+      a.geometry('thrustCone', () => new THREE.ConeGeometry(0.7, 1.7, 12, 1, true)),
+      a.glow('thrust', look.accent, 0.1),
     );
     thr.rotation.x = Math.PI;
-    thr.position.y = -1.05;
+    thr.position.y = -1.0;
     g.add(thr);
     this.thrustGlow = thr;
 
-    // 機体ごとのプロポーション（同じ見た目だと選ぶ意味がない／設計書 §13.6）
     this.object.scale.setScalar(look.scale ?? 1);
     this.object.position.copy(this.position);
   }
 
   /** 装備変更時に呼ぶ（色・スケールの再適用は作り直しが確実なので Game 側で行う） */
   get loadoutSignature() {
-    return `${this.look.body}:${this.look.accent}:${this.look.scale}`;
+    return `${this.look.style}:${this.look.body}:${this.look.accent}:${this.look.scale}`;
   }
 
   // ───────────────────────── 更新 ─────────────────────────
@@ -176,12 +324,11 @@ export class Drone {
     }
 
     // ── 視線（右スティック / config 由来の感度）
-    // タッチ操作ではスティックの傾き量を「角速度」に変換する（設計書 §3）
+    this.elapsed += dt;
     const look = input.lookAxes();
-    const cfgTouch = CONFIG.touch;
-    const lookSpeed = cfgTouch.lookSensitivity;
+    const lookSpeed = CONFIG.touch.lookSensitivity;
     this.yaw -= look.x * lookSpeed * dt;
-    this.pitch += (cfgTouch.lookInvertY ? -1 : 1) * look.y * lookSpeed * dt * 0.85;
+    this.pitch += (CONFIG.touch.lookInvertY ? -1 : 1) * look.y * lookSpeed * dt * 0.85;
     this.pitch = THREE.MathUtils.clamp(this.pitch, d.pitchMin, d.pitchMax);
 
     // ── 水平移動（視線基準）
@@ -190,25 +337,70 @@ export class Drone {
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    // 前方向（yaw のみ。ピッチは移動に影響させない＝ホバリング機らしさ）
-    const fx = -sinY;
+    const fx = -sinY;   // 前方向（yaw のみ。ピッチは移動に影響させない＝ホバリング機らしさ）
     const fz = -cosY;
-    // 右方向
-    const rx = cosY;
+    const rx = cosY;    // 右方向
     const rz = -sinY;
 
     const speed = d.maxSpeed * (this.boosting ? d.boostMultiplier : 1);
     const wantedX = (fx * move.forward + rx * move.strafe) * speed;
     const wantedZ = (fz * move.forward + rz * move.strafe) * speed;
-    const wantedY = THREE.MathUtils.clamp(move.lift, -1, 1) * d.maxVerticalSpeed;
 
+    // 実機の癖：上昇より下降が速い（§14.2）
+    const lift = THREE.MathUtils.clamp(move.lift, -1, 1);
+    const vGain = lift < 0 ? (d.descentGain ?? 1.28) : 1;
+    let wantedY = lift * d.maxVerticalSpeed * vGain;
+
+    // 入力を離すとわずかに沈む（実機は高度保持が完璧ではない）
     const hasMove = Math.abs(move.forward) + Math.abs(move.strafe) + Math.abs(move.lift) > 0;
-    const k = hasMove ? (this.boosting ? d.accel * d.boostAccel : d.accel) : d.drag;
+    if (Math.abs(lift) < 0.05 && this.stats.hoverSink) wantedY -= this.stats.hoverSink;
+
+    // ── 突風：ゆっくり変化するノイズで位置を押す（§14.2）
+    const windS = d.windStrength ?? 0;
+    if (windS > 0) {
+      const period = d.windPeriod ?? 7.5;
+      const t = this.elapsed;
+      const nx = Math.sin(t * (Math.PI * 2) / period) * 0.7 + Math.sin(t * 1.7 + 1.3) * 0.3;
+      const nz = Math.cos(t * (Math.PI * 2) / (period * 1.31)) * 0.7 + Math.cos(t * 2.1 + 0.7) * 0.3;
+      const gust = Math.min(1, Math.abs(nx) + Math.abs(nz));
+      this.gustIntensity += (gust - this.gustIntensity) * Math.min(1, dt * 1.5);
+      // 突風は「目標速度」をわずかにずらす（操作不能にはしない）
+      this.wind.set(nx * windS, 0, nz * windS);
+    } else {
+      this.wind.set(0, 0, 0);
+      this.gustIntensity = Math.max(0, this.gustIntensity - dt);
+    }
+
+    // ── 慣性（機体ごと）＋バンク旋回
+    // 実機はバンクして曲がるので、前進速度が高いほど旋回がよく効く（§14.2）
+    const fwd = this.velocity.x * fx + this.velocity.z * fz; // 前方向の速度成分
+    const speedRatio = THREE.MathUtils.clamp(Math.abs(fwd) / Math.max(1, d.maxSpeed), 0, 1);
+    this.turnRate = speedRatio * (d.turnGain ?? 1);
+
+    const inertia = d.inertia ?? 1;
+    const k = hasMove
+      ? (this.boosting ? d.accel * d.boostAccel : d.accel) / inertia
+      : d.drag / inertia;
     const alpha = 1 - Math.exp(-k * dt);
 
-    this.velocity.x += (wantedX - this.velocity.x) * alpha;
-    this.velocity.z += (wantedZ - this.velocity.z) * alpha;
+    this.velocity.x += (wantedX + this.wind.x - this.velocity.x) * alpha;
+    this.velocity.z += (wantedZ + this.wind.z - this.velocity.z) * alpha;
     this.velocity.y += (wantedY - this.velocity.y) * alpha;
+
+    // ── 固定翼：翼が揚力を保つため停止できない（§14.2）
+    // 推力で最低速度を維持し、横流れは減衰させて「前へ進むしかない」挙動にする。
+    if (d.fixedWing) {
+      const minS = d.minSpeed ?? 22;
+      const fwdNow = this.velocity.x * fx + this.velocity.z * fz;
+      const latNow = this.velocity.x * rx + this.velocity.z * rz;
+      const minKeep = minS + (this.boosting ? minS * 0.35 : 0);
+      let fwdNext = fwdNow + (Math.max(fwdNow, minKeep) - fwdNow) * Math.min(1, dt * 3);
+      // 空気抵抗で最低速度を割り込んだら、推力で押し戻す（失速させない）
+      if (fwdNext < minKeep) fwdNext = Math.min(minKeep, fwdNext + (minKeep - fwdNext) * Math.min(1, dt * 14));
+      const latNext = latNow * (1 - Math.min(1, dt * 1.6));
+      this.velocity.x = fx * fwdNext + rx * latNext;
+      this.velocity.z = fz * fwdNext + rz * latNext;
+    }
 
     // ── 位置
     this.position.addScaledVector(this.velocity, dt);
@@ -224,7 +416,6 @@ export class Drone {
       if (v > edge) {
         const over = v - edge;
         const push = Math.min(over / soft, 1);
-        // 外側へ向かう速度を殺し、内向きに押し返す
         if (this.velocity[axis] * sign > 0) this.velocity[axis] *= 1 - Math.min(1, push * dt * 6);
         this.position[axis] -= sign * over * Math.min(1, dt * 2.2);
         this.velocity[axis] -= sign * (60 * push * dt);

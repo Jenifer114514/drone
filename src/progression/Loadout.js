@@ -10,68 +10,154 @@ import { CONFIG } from '../config.js';
  *  - 機体ごとに見た目（色・スケール）も変える。数値だけ違っても選ぶ楽しさが出ないため。
  */
 
-// ───────────────────────── 機体 ─────────────────────────
+// ───────────────────────── 機体（実機準拠 / 設計書 §14.1） ─────────────────────────
+/**
+ * look : 見た目（形状は Drone.js が look.style で組み分ける）
+ * aero : 空力（設計書 §14.2）  turnGain=バンク旋回の効き / inertia=慣性の強さ
+ *        windVulnerability=突風に流されやすさ / fixedWing=固定翼（ホバリング不可）
+ * cam  : 搭載カメラ（設計書 §14.3） latency=映像遅延(秒) / jitter=手ブレ / quality=画質(0..1)
+ */
 export const DRONES = [
   {
-    id: 'sparrow',
-    name: 'SPARROW',
-    jp: 'スパロウ',
+    id: 'hunter',
+    name: 'HUNTER',
+    jp: 'ハンター',
+    real: '小型偵察クアッド（DJI Mini 級・250g）',
     level: 1,
     cost: 0,
-    desc: '標準機。速さと装甲のバランスが良い',
-    tags: ['バランス'],
-    look: { body: 0x11161d, accent: 0x34e3ff, rotor: 0x8fe9ff, scale: 1.0 },
-    mods: {
-      maxHealth: 1.0, maxSpeed: 1.0, maxVerticalSpeed: 1.0,
-      accel: 1.0, boostMultiplier: 1.0, bankAmount: 1.0,
+    desc: '軽量な偵察機。静かで扱いやすく、映像の手ブレ補正が優秀',
+    tags: ['軽量', '扱いやすい'],
+    look: {
+      style: 'quad-small',
+      body: 0x14181f, accent: 0x34e3ff, rotor: 0x9fe8ff,
+      scale: 0.82, armLength: 0.55, rotorRadius: 0.62, bodyHeight: 0.34,
+      gimbal: true, legs: false, antennas: 1,
     },
-    // 武器・光学の倍率（機体固有の補正）
+    mods: {
+      maxHealth: 0.78, maxSpeed: 0.92, maxVerticalSpeed: 0.95,
+      accel: 1.05, boostMultiplier: 1.1, bankAmount: 1.0,
+    },
+    aero: { turnGain: 1.05, inertia: 0.95, windVulnerability: 1.35 },
     weapon: { cooldown: 1.0, damage: 1.0, speed: 1.0 },
+    cam: { fovFpv: 0.92, latency: 0.04, jitter: 0.25, quality: 0.92 },
   },
   {
-    id: 'hornet',
-    name: 'HORNET',
-    jp: 'ホーネット',
+    id: 'recon',
+    name: 'RECON',
+    jp: 'リーコン',
+    real: '中型測量・偵察機（DJI Mavic 3 級）',
     level: 2,
     cost: 1800,
-    desc: '軽量高速。装甲は薄いが森や市街地の回避に強い',
-    tags: ['高速', '紙装甲'],
-    look: { body: 0x1a1420, accent: 0xffb020, rotor: 0xffd88a, scale: 0.88 },
-    mods: {
-      maxHealth: 0.72, maxSpeed: 1.32, maxVerticalSpeed: 1.25,
-      accel: 1.15, boostMultiplier: 1.15, bankAmount: 1.25,
+    desc: '安定した中型機。望遠カメラで遠くの目標を先に見つけられる',
+    tags: ['安定', '望遠'],
+    look: {
+      style: 'quad-mid',
+      body: 0x1b222c, accent: 0x7dffb2, rotor: 0xc8ffe0,
+      scale: 0.95, armLength: 0.66, rotorRadius: 0.7, bodyHeight: 0.38,
+      gimbal: true, legs: true, antennas: 2,
     },
-    weapon: { cooldown: 0.92, damage: 0.95, speed: 1.05 },
+    mods: {
+      maxHealth: 1.0, maxSpeed: 0.95, maxVerticalSpeed: 1.0,
+      accel: 1.0, boostMultiplier: 1.0, bankAmount: 0.95,
+    },
+    aero: { turnGain: 0.95, inertia: 1.05, windVulnerability: 0.9 },
+    weapon: { cooldown: 1.0, damage: 1.0, speed: 1.0 },
+    // 望遠：FOV を狭める（=画角が狭い）。ただし画質が良いので遠くまで見える
+    cam: { fovFpv: 0.78, latency: 0.06, jitter: 0.1, quality: 1.0 },
   },
   {
-    id: 'hauler',
-    name: 'HAULER',
-    jp: 'ホーラー',
+    id: 'striker',
+    name: 'STRIKER',
+    jp: 'ストライカー',
+    real: '攻撃用 FPV 機（10 インチ級・アナログ伝送）',
     level: 3,
-    cost: 3200,
-    desc: '重装甲・低速。射撃レートが高く撃ち合いに強い',
-    tags: ['重装甲', '低速'],
-    look: { body: 0x232a1e, accent: 0x7dffb2, rotor: 0xc8ffd8, scale: 1.18 },
-    mods: {
-      maxHealth: 1.55, maxSpeed: 0.78, maxVerticalSpeed: 0.82,
-      accel: 0.86, boostMultiplier: 0.9, bankAmount: 0.75,
+    cost: 2600,
+    desc: '速さと機敏さで押す攻撃機。映像は荒く、遅延は小さい',
+    tags: ['高速', '荒い映像'],
+    look: {
+      style: 'fpv',
+      body: 0x1a1218, accent: 0xff5d3a, rotor: 0xffb08a,
+      scale: 0.9, armLength: 0.8, rotorRadius: 0.86, bodyHeight: 0.3,
+      gimbal: false, legs: true, antennas: 2, cameraTilt: 0.28,
     },
-    weapon: { cooldown: 0.78, damage: 1.1, speed: 1.0 },
+    mods: {
+      maxHealth: 0.82, maxSpeed: 1.34, maxVerticalSpeed: 1.3,
+      accel: 1.32, boostMultiplier: 1.2, bankAmount: 1.3,
+    },
+    aero: { turnGain: 1.25, inertia: 0.8, windVulnerability: 1.1 },
+    weapon: { cooldown: 0.9, damage: 0.95, speed: 1.05 },
+    // アナログ FPV：超広角・低遅延・手ブレ大・画質低
+    cam: { fovFpv: 1.32, latency: 0.03, jitter: 0.9, quality: 0.42 },
   },
   {
-    id: 'phantom',
-    name: 'PHANTOM',
-    jp: 'ファントム',
-    level: 5,
-    cost: 7500,
-    desc: '高機動・長射程。装甲は薄いが一方的に撃てる',
-    tags: ['高機動', '長射程'],
-    look: { body: 0x141a2a, accent: 0xb07cff, rotor: 0xd8c4ff, scale: 0.94 },
-    mods: {
-      maxHealth: 0.85, maxSpeed: 1.42, maxVerticalSpeed: 1.35,
-      accel: 1.28, boostMultiplier: 1.25, bankAmount: 1.35,
+    id: 'gunship',
+    name: 'GUNSHIP',
+    jp: 'ガンシップ',
+    real: '大型業務機（DJI Agras 級・農業/運搬）',
+    level: 4,
+    cost: 4200,
+    desc: '大型機を武装化。重装甲で撃ち合いに強いが、動きは鈍い',
+    tags: ['重装甲', '低速'],
+    look: {
+      style: 'heavy',
+      body: 0x232a1e, accent: 0xffb020, rotor: 0xffd88a,
+      scale: 1.22, armLength: 0.78, rotorRadius: 0.95, bodyHeight: 0.5,
+      gimbal: true, legs: true, antennas: 2,
     },
-    weapon: { cooldown: 0.95, damage: 1.0, speed: 1.35 },
+    mods: {
+      maxHealth: 1.62, maxSpeed: 0.76, maxVerticalSpeed: 0.8,
+      accel: 0.84, boostMultiplier: 0.9, bankAmount: 0.72,
+    },
+    aero: { turnGain: 0.8, inertia: 1.35, windVulnerability: 0.55 },
+    weapon: { cooldown: 0.76, damage: 1.12, speed: 0.95 },
+    cam: { fovFpv: 0.88, latency: 0.08, jitter: 0.15, quality: 0.9 },
+  },
+  {
+    id: 'ghost',
+    name: 'GHOST',
+    jp: 'ゴースト',
+    real: '固定翼 UAV（eBee 級）',
+    level: 5,
+    cost: 6500,
+    desc: '固定翼。高速で巡航するが、その場に留まれない',
+    tags: ['高速巡航', '低機動'],
+    look: {
+      style: 'fixed-wing',
+      body: 0x2a2f3a, accent: 0xb07cff, rotor: 0xd8c4ff,
+      scale: 1.0, armLength: 1.5, rotorRadius: 0.34, bodyHeight: 0.3,
+      gimbal: true, legs: false, antennas: 1, wingSpan: 2.6,
+    },
+    mods: {
+      maxHealth: 0.95, maxSpeed: 1.45, maxVerticalSpeed: 0.7,
+      accel: 0.72, boostMultiplier: 1.15, bankAmount: 1.15,
+    },
+    // 固定翼：ホバリング不可・旋回半径が大きい
+    aero: { turnGain: 0.62, inertia: 1.5, windVulnerability: 0.8, fixedWing: true, minSpeed: 24 },
+    weapon: { cooldown: 1.0, damage: 1.0, speed: 1.2 },
+    cam: { fovFpv: 0.95, latency: 0.07, jitter: 0.35, quality: 0.85 },
+  },
+  {
+    id: 'wraith',
+    name: 'WRAITH',
+    jp: 'レイス',
+    real: '軍用クアッド（ANAFI 級・軍用規格）',
+    level: 7,
+    cost: 9800,
+    desc: '軍用規格の万能機。サーマル感度が高く、全ての面で高水準',
+    tags: ['万能', '高性能'],
+    look: {
+      style: 'military',
+      body: 0x12161c, accent: 0x7dffb2, rotor: 0xb8ffd0,
+      scale: 0.96, armLength: 0.72, rotorRadius: 0.76, bodyHeight: 0.36,
+      gimbal: true, legs: true, antennas: 3,
+    },
+    mods: {
+      maxHealth: 1.15, maxSpeed: 1.18, maxVerticalSpeed: 1.15,
+      accel: 1.18, boostMultiplier: 1.1, bankAmount: 1.1,
+    },
+    aero: { turnGain: 1.12, inertia: 0.95, windVulnerability: 0.75 },
+    weapon: { cooldown: 0.9, damage: 1.05, speed: 1.1 },
+    cam: { fovFpv: 0.9, latency: 0.05, jitter: 0.12, quality: 1.0, thermalGain: 1.3 },
   },
 ];
 
@@ -179,7 +265,7 @@ export const CATEGORIES = {
 /**
  * id から項目を引く。
  * 注意：装備は「解放（購入）」してから選択する（Progress.equip が所持を検査する）。
- * 初期装備（sparrow / rocket / standard / color）は最初から所持している。
+ * 初期装備（hunter / rocket / standard / color）は最初から所持している。
  */
 export function findItem(category, id) {
   const cat = CATEGORIES[category];
@@ -214,6 +300,7 @@ export function resolveLoadout(equipped) {
   const w = CONFIG.weapon;
 
   const dm = dItem.mods;
+  const aero = dItem.aero ?? {};
   const droneStats = {
     maxHealth: Math.round(base.maxHealth * dm.maxHealth),
     maxSpeed: base.maxSpeed * dm.maxSpeed,
@@ -235,6 +322,15 @@ export function resolveLoadout(equipped) {
     spawn: base.spawn,
     viewLerpSpeed: base.viewLerpSpeed,
     rotorSpeed: base.rotorSpeed,
+    // ── 実機の空力（設計書 §14.2）
+    turnGain: (base.turnGain ?? 1) * (aero.turnGain ?? 1),
+    descentGain: base.descentGain ?? 1.28,
+    hoverSink: base.hoverSink ?? 0.6,
+    windStrength: (base.windStrength ?? 0) * (aero.windVulnerability ?? 1),
+    windPeriod: base.windPeriod ?? 7.5,
+    inertia: aero.inertia ?? 1,
+    fixedWing: aero.fixedWing === true,
+    minSpeed: aero.minSpeed ?? 0,
   };
 
   // 武器：機体補正 × 武装補正 × 弾頭補正
@@ -256,10 +352,17 @@ export function resolveLoadout(equipped) {
 
   const c = CONFIG.camera;
   const om = oItem.mods;
+  const cam = dItem.cam ?? {};
   const camera = {
     ...c,
     fovChase: Math.min(110, c.fovChase * om.fovChase),
-    fovFpv: Math.min(130, c.fovFpv * om.fovFpv),
+    // FPV は機体のレンズ画角 × 光学装備
+    fovFpv: Math.min(130, c.fovFpv * om.fovFpv * (cam.fovFpv ?? 1)),
+    // ── 搭載カメラの再現（設計書 §14.3）
+    latency: Math.min(c.maxLatency, (cam.latency ?? 0.05) * (c.latencyScale ?? 1)),
+    jitter: (cam.jitter ?? 0.2) * (c.jitterScale ?? 1),
+    quality: cam.quality ?? 1,
+    thermalGain: cam.thermalGain ?? 1,
   };
 
   return {
@@ -278,15 +381,21 @@ export function resolveLoadout(equipped) {
 
 /** 機体の性能を 0..1 で表す（ハンガーの性能バー用） */
 export function droneBars(item) {
-  const speed = (item.mods.maxSpeed - 0.7) / 0.75;
-  const armor = (item.mods.maxHealth - 0.6) / 1.0;
-  const agility = (item.mods.accel - 0.8) / 0.55;
-  const fire = (1.05 - item.weapon.cooldown) / 0.32;
   const clamp = (v) => Math.max(0.05, Math.min(1, v));
   return {
-    速度: clamp(speed),
-    装甲: clamp(armor),
-    機動: clamp(agility),
-    連射: clamp(fire),
+    速度: clamp((item.mods.maxSpeed - 0.7) / 0.78),
+    装甲: clamp((item.mods.maxHealth - 0.7) / 1.0),
+    機動: clamp((item.mods.accel - 0.65) / 0.7),
+    安定: clamp(1 - ((item.aero?.windVulnerability ?? 1) - 0.5) / 1.0),
   };
+}
+
+/** ハンガー用：機体のカメラ性能を文章で返す */
+export function cameraLabel(item) {
+  const cam = item.cam ?? {};
+  const fov = cam.fovFpv ?? 1;
+  const fovText = fov > 1.2 ? '超広角' : fov < 0.85 ? '望遠' : '標準';
+  const qty = (cam.quality ?? 1) >= 0.9 ? '高画質' : (cam.quality ?? 1) >= 0.7 ? '標準画質' : '低画質';
+  const jit = (cam.jitter ?? 0) > 0.6 ? '手ブレ大' : (cam.jitter ?? 0) > 0.25 ? '手ブレ中' : '手ブレ小';
+  return `${fovText} / ${qty} / ${jit}`;
 }

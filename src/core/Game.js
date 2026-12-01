@@ -536,6 +536,7 @@ export class Game {
     this.camera.lookAt(0, forest ? 26 : 18, 0);
     this.camera.fov = 58;
     this.camera.updateProjectionMatrix();
+    this.postfx.setFeedQuality(1, false);
     this.effects.update(dt);
     for (const tg of this.targets) {
       tg.update(dt, this.drone.position, this.drone.velocity, false, () => {});
@@ -597,8 +598,9 @@ export class Game {
     // ── エフェクト
     this.effects.update(dt);
 
-    // ── カメラ
+    // ── カメラ（光学・搭載カメラの画質を反映：設計書 §14.3）
     this.rig.update(dt, this.drone);
+    this.postfx.setFeedQuality(this.loadout.camera.quality ?? 1, this.rig.isFpv);
 
     // ── HUD
     const aliveCount = this.targets.filter((t) => t.alive).length;
@@ -612,6 +614,9 @@ export class Game {
       cooldownRatio: this.cooldown / this.loadout.weaponStats.fireCooldown,
       fpv: this.rig.isFpv,
       locked: this.locked,
+      droneName: this.loadout.drone.name,
+      gust: this.drone.gustIntensity,
+      maxHealth: this.loadout.droneStats.maxHealth,
     });
 
     // ── 撃墜判定

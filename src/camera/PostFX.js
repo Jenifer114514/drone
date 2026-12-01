@@ -28,6 +28,9 @@ const FRAG = /* glsl */ `
   uniform float uVignette;    // 被弾演出
   uniform float uAberration;  // 被弾時の色収差
   uniform float uScan;        // サーマルの走査線強度
+  uniform float uFeed;        // FPV 映像の「荒さ」0=クリア 1=アナログFPV（設計書 §14.3）
+  uniform float uVignetteFpv;
+  uniform float uTime; // FPV のレンズビネット
   uniform vec3 uCold;
   uniform vec3 uMid;
   uniform vec3 uHot;
@@ -43,8 +46,22 @@ const FRAG = /* glsl */ `
     return c;
   }
 
+  // 擬似乱数（ノイズ用）
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+
   void main() {
     vec2 uv = vUv;
+
+    // ── アナログ FPV の「荒れ」：走査線のずれ＋色ずれ＋粒状ノイズ
+    if (uFeed > 0.001) {
+      // 走査線の横方向のずれ（同期の乱れ）
+      float lineNoise = hash(vec2(floor(uv.y * 240.0), floor(uTime * 18.0)));
+      uv.x += (lineNoise - 0.5) * 0.0016 * uFeed;
+      // 画面全体の微妙な揺れ
+      uv.y += sin(uv.x * 9.0 + uTime * 4.0) * 0.0008 * uFeed;
+    }
 
     // ── 通常映像（被弾時は色収差を加える）
     vec2 dir = uv - 0.5;
@@ -73,9 +90,35 @@ const FRAG = /* glsl */ `
     vec3 danger = vec3(0.85, 0.04, 0.09);
     col = mix(col, danger, v * uVignette * (1.0 - uMix * 0.4));
 
+    // ── アナログ FPV の画質劣化（設計書 §14.3）
+    if (uFeed > 0.001) {
+      // 色収差（安価なレンズ・伝送の色ずれ）
+      float r = texture2D(uScene, uv + vec2(0.0018, 0.0) * uFeed).r;
+      float b = texture2D(uScene, uv - vec2(0.0018, 0.0) * uFeed).b;
+      col.r = mix(col.r, r, uFeed * 0.7);
+      col.b = mix(col.b, b, uFeed * 0.7);
+
+      // 走査線
+      float scan = 0.5 + 0.5 * sin(uv.y * uResolution.y * 1.6);
+      col *= 1.0 - uFeed * scan * 0.22;
+
+      // 粒状ノイズ（フィルムグレインより強い）
+      float gn = hash(uv * uResolution + vec2(uTime * 60.0, 0.0));
+      col += (gn - 0.5) * 0.16 * uFeed;
+
+      // 白飛び・黒つぶれ（コントラスト過多）
+      col = clamp((col - 0.5) * (1.0 + 0.35 * uFeed) + 0.5, 0.0, 1.0);
+      col = floor(col * mix(255.0, 18.0, uFeed)) / mix(255.0, 18.0, uFeed);
+    }
+
     // 全体の締め：わずかなフィルムグレインで安っぽさを消す
     float grain = fract(sin(dot(uv * uResolution, vec2(12.9898, 78.233))) * 43758.5453);
     col += (grain - 0.5) * 0.012;
+
+    // FPV レンズの周辺減光
+    if (uVignetteFpv > 0.001) {
+      col *= 1.0 - smoothstep(0.35, 0.85, length(dir) * 1.3) * uVignetteFpv;
+    }
 
     // ACES 風トーンマップ（設計書 §6.2 の「通常映像そのまま」を再現）
     col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
@@ -115,6 +158,9 @@ export class PostFX {
         uVignette: { value: 0 },
         uAberration: { value: 0 },
         uScan: { value: 1 },
+        uFeed: { value: 0 },
+        uVignetteFpv: { value: 0 },
+        uTime: { value: 0 },
         uCold: { value: new THREE.Vector3(c.tint.r, c.tint.g, c.tint.b) },
         uMid: { value: new THREE.Vector3(c.hotLow.r, c.hotLow.g, c.hotLow.b) },
         uHot: { value: new THREE.Vector3(c.hotHigh.r, c.hotHigh.g, c.hotHigh.b) },
@@ -141,6 +187,19 @@ export class PostFX {
     this.vignette = 0;
     this.aberration = 0;
     this.thermalTexture = null;
+    this.feed = 0;          // 現在の「荒さ」（0..1）
+    this.time = 0;
+  }
+
+  /**
+   * 搭載カメラの画質を設定する（設計書 §14.3）。
+   * @param {number} quality 0..1（1=高画質）。低いほど荒れる
+   * @param {boolean} isFpv FPV のときだけ荒れさせる
+   */
+  setFeedQuality(quality, isFpv) {
+    // quality 1.0 → 0、0.4 → 約 0.83
+    const raw = Math.max(0, Math.min(1, (1 - quality) / 0.7));
+    this.feedTarget = isFpv ? raw : 0;
   }
 
   resize(w, h) {
@@ -178,6 +237,8 @@ export class PostFX {
     this.targetMix = 0;
     this.vignette = 0;
     this.aberration = 0;
+    this.feed = 0;
+    this.feedTarget = 0;
   }
 
   /**
@@ -198,6 +259,14 @@ export class PostFX {
     // 被弾演出の減衰
     this.vignette = Math.max(0, this.vignette - dt * 1.9);
     this.aberration = Math.max(0, this.aberration - dt * 0.22);
+
+    // 映像の荒さ（機体のカメラ品質）。切替はなめらかに
+    this.time += dt;
+    const feedTarget = this.feedTarget ?? 0;
+    this.feed += (feedTarget - this.feed) * (1 - Math.exp(-8 * dt));
+    this.material.uniforms.uFeed.value = this.feed;
+    this.material.uniforms.uVignetteFpv.value = this.feed * 0.55;
+    this.material.uniforms.uTime.value = this.time;
 
     const renderer = this.renderer;
 

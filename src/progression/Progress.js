@@ -12,6 +12,17 @@
 
 const KEY = 'dronestrike.save.v1';
 
+/**
+ * 旧バージョン（rev.4 まで）の機体 ID → 新しい実機ベースの機体 ID（設計書 §14.4）。
+ * セーブを壊さずに引き継ぐための対応表。
+ */
+const DRONE_RENAME = {
+  sparrow: 'hunter',   // 軽量偵察機 → HUNTER
+  hornet: 'recon',     // 中速バランス → RECON
+  hauler: 'gunship',   // 重装甲 → GUNSHIP
+  phantom: 'wraith',   // 高機動高価 → WRAITH
+};
+
 /** 初期値（新規プレイヤー） */
 function freshSave() {
   return {
@@ -19,11 +30,11 @@ function freshSave() {
     money: 0,
     exp: 0,
     level: 1,
-    ownedDrones: ['sparrow'],
+    ownedDrones: ['hunter'],
     ownedWeapons: ['rocket'],
     ownedWarheads: ['standard'],
     ownedOptics: ['color'],
-    equipped: { drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'color' },
+    equipped: { drone: 'hunter', weapon: 'rocket', warhead: 'standard', optic: 'color' },
     cleared: {},        // マップID → クリア回数
     stats: { missions: 0, wins: 0, kills: 0, bestScore: 0 },
   };
@@ -74,9 +85,15 @@ export class Progress {
       stats: { ...base.stats, ...(typeof raw.stats === 'object' && raw.stats ? raw.stats : {}) },
     };
 
+    // 旧機体 ID を新 ID に移行（重複は除去）
+    data.ownedDrones = [...new Set(data.ownedDrones.map((id) => DRONE_RENAME[id] ?? id))];
+    if (DRONE_RENAME[data.equipped.drone]) {
+      data.equipped.drone = DRONE_RENAME[data.equipped.drone];
+    }
+
     // 初期装備は必ず所持している状態に
     for (const [list, id] of [
-      ['ownedDrones', 'sparrow'],
+      ['ownedDrones', 'hunter'],
       ['ownedWeapons', 'rocket'],
       ['ownedWarheads', 'standard'],
       ['ownedOptics', 'color'],
@@ -85,7 +102,7 @@ export class Progress {
     }
 
     // 装備中のものが未所持なら初期装備へ戻す
-    if (!data.ownedDrones.includes(data.equipped.drone)) data.equipped.drone = 'sparrow';
+    if (!data.ownedDrones.includes(data.equipped.drone)) data.equipped.drone = 'hunter';
     if (!data.ownedWeapons.includes(data.equipped.weapon)) data.equipped.weapon = 'rocket';
     if (!data.ownedWarheads.includes(data.equipped.warhead)) data.equipped.warhead = 'standard';
     if (!data.ownedOptics.includes(data.equipped.optic)) data.equipped.optic = 'color';

@@ -33,6 +33,8 @@ export class Hud {
     this.altEl = document.getElementById('alt');
     this.spdEl = document.getElementById('spd');
     this.viewEl = document.getElementById('view');
+    this.acftEl = document.getElementById('acft');
+    this.gustEl = document.getElementById('gust');
     this.vignette = document.getElementById('vignette');
     this.announceEl = document.getElementById('announce');
     this.cooldownRing = document.querySelector('.xh-cd');
@@ -116,6 +118,15 @@ export class Hud {
     this.#text(this.altEl, 'alt', `${drone.position.y.toFixed(0)} m`);
     this.#text(this.spdEl, 'spd', `${(spd * 3.6).toFixed(0)} km/h`);
     this.#text(this.viewEl, 'view', fpv ? 'FPV' : 'CHASE');
+    if (s.droneName) this.#text(this.acftEl, 'acft', s.droneName);
+
+    // 突風インジケータ（実機の「風に流される」感を可視化：設計書 §14.2）
+    if (this.gustEl) {
+      const g = s.gust ?? 0;
+      const bars = g > 0.66 ? '▮▮▮' : g > 0.33 ? '▮▮▯' : g > 0.1 ? '▮▯▯' : '▯▯▯';
+      this.#text(this.gustEl, 'gust', bars);
+      this.gustEl.style.color = g > 0.66 ? CONFIG.ui.danger : g > 0.33 ? CONFIG.ui.warn : '';
+    }
 
     // ── クールダウンリング（発射可能になるまで円弧が戻る）
     this.cooldownRing.style.strokeDashoffset = String(213.6 * cooldownRatio);

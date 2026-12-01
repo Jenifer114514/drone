@@ -45,6 +45,12 @@ export const CONFIG = {
     bankAmount: 0.42,            // 横移動時のバンク量（rad）
     tiltAmount: 0.30,            // 前後移動時のピッチ量（rad）
     viewLerpSpeed: 8,            // 見た目姿勢の追従速度
+    // 実機の空力挙動（設計書 §14.2）。数値は機体ごとの mods で乗算される
+    turnGain: 1.0,               // 前進速度によるバンク旋回の効き
+    descentGain: 1.28,           // 下降は上昇より速い（実機の癖）
+    hoverSink: 0.6,              // 入力を離したときのわずかな沈み（m/s）
+    windStrength: 2.2,           // 突風の強さ（m/s 相当）。0 でオフ
+    windPeriod: 7.5,             // 突風のゆっくりした周期（秒）
   },
 
   // ───────────────────────── 武器 ─────────────────────────
@@ -117,6 +123,10 @@ export const CONFIG = {
       forward: 1.6,              // 機首カメラの前方向オフセット
       down: 0.35,
     },
+    // 搭載カメラの再現（設計書 §14.3）。機体ごとの cam 設定で乗算される
+    latencyScale: 1.0,           // 映像遅延の倍率（0 で無効）
+    jitterScale: 1.0,            // 手ブレの倍率（0 で無効）
+    maxLatency: 0.13,            // 遅延の上限（秒）
     shake: {
       impact: 1.6,
       decay: 5.5,

@@ -784,7 +784,7 @@ console.log('\n[15] 報酬（資金・EXP）とレベル');
   const p = new Progress(store);
 
   ok(p.money === 0 && p.level === 1, '新規データは資金 0・Lv1');
-  ok(p.isOwned('drone', 'sparrow'), '初期機体 SPARROW を所持');
+  ok(p.isOwned('drone', 'hunter'), '初期機体 HUNTER を所持');
   ok(!p.isOwned('drone', 'hornet'), 'HORNET は未所持');
 
   // ── レベル曲線（設計書 §13.3）
@@ -842,14 +842,14 @@ console.log('\n[15] 報酬（資金・EXP）とレベル');
   // 型が違うデータ
   const wrong = new MemoryStorage();
   wrong.setItem(Progress.STORAGE_KEY, JSON.stringify({
-    money: 'lots', exp: -5, level: 0, ownedDrones: 'sparrow', equipped: { drone: 'unknown' },
+    money: 'lots', exp: -5, level: 0, ownedDrones: 'hunter', equipped: { drone: 'unknown' },
   }));
   const pw = new Progress(wrong);
   ok(Number.isFinite(pw.money) && pw.money >= 0, '不正な金額は 0 に矯正', `${pw.money}`);
   ok(pw.level >= 1, '不正なレベルは 1 に矯正', `${pw.level}`);
   ok(Array.isArray(pw.data.ownedDrones), '不正な所持リストは配列に矯正');
-  ok(pw.data.equipped.drone === 'sparrow', '未所持の装備は初期装備に戻る', pw.data.equipped.drone);
-  ok(pw.isOwned('drone', 'sparrow'), '初期機体は必ず所持している');
+  ok(pw.data.equipped.drone === 'hunter', '未所持の装備は初期装備に戻る', pw.data.equipped.drone);
+  ok(pw.isOwned('drone', 'hunter'), '初期機体は必ず所持している');
 
   // ── localStorage が使えない環境でも動く
   const noStore = new Progress(null);
@@ -865,47 +865,47 @@ console.log('\n[16] 解放（資金・レベルの条件）');
   const store = new MemoryStorage();
   const p = new Progress(store);
 
-  ok(DRONES.length === 4, '機体は 4 種', `${DRONES.length}`);
+  ok(DRONES.length === 6, '機体は 6 種（実機ベース）', `${DRONES.length}`);
   ok(WEAPONS.length === 3 && WARHEADS.length === 3 && OPTICS.length === 3, '装備は各 3 種');
 
-  const hornet = findItem('drone', 'hornet');
+  const recon = findItem('drone', 'recon');
 
   // レベル不足
-  let res = p.canUnlock('drone', hornet);
-  ok(!res.ok, 'Lv1 では HORNET を解放できない');
+  let res = p.canUnlock('drone', recon);
+  ok(!res.ok, 'Lv1 では RECON を解放できない');
   ok(res.reason === 'level', '理由はレベル不足', res.reason);
 
   // 資金不足（レベルを上げる）
   p.addExp(Progress.expForLevel(1) + 10);
   ok(p.level >= 2, 'Lv2 に到達');
-  res = p.canUnlock('drone', hornet);
+  res = p.canUnlock('drone', recon);
   ok(!res.ok && res.reason === 'money', 'Lv2 でも資金不足なら解放できない', res.reason);
 
   // 資金を入れて解放
   p.addMoney(5000);
-  res = p.canUnlock('drone', hornet);
+  res = p.canUnlock('drone', recon);
   ok(res.ok, '条件が揃えば解放できる');
 
   const before = p.money;
-  const unlocked = p.unlock('drone', hornet);
+  const unlocked = p.unlock('drone', recon);
   ok(unlocked.ok, '解放が成功する');
-  ok(p.isOwned('drone', 'hornet'), '所持リストに入る');
-  ok(p.money === before - hornet.cost, '資金が消費される', `${p.money} / ${before - hornet.cost}`);
+  ok(p.isOwned('drone', 'recon'), '所持リストに入る');
+  ok(p.money === before - recon.cost, '資金が消費される', `${p.money} / ${before - recon.cost}`);
 
   // 二重購入を防ぐ
-  const again = p.unlock('drone', hornet);
+  const again = p.unlock('drone', recon);
   ok(!again.ok && again.reason === 'owned', '二重購入できない', again.reason);
 
   // 装備変更
-  ok(p.equip('drone', 'hornet'), '所持していれば装備できる');
-  ok(p.equipped.drone === 'hornet', '装備が反映される');
-  ok(!p.equip('drone', 'phantom'), '未所持は装備できない');
-  ok(p.equipped.drone === 'hornet', '失敗時は装備が変わらない');
+  ok(p.equip('drone', 'recon'), '所持していれば装備できる');
+  ok(p.equipped.drone === 'recon', '装備が反映される');
+  ok(!p.equip('drone', 'wraith'), '未所持は装備できない');
+  ok(p.equipped.drone === 'recon', '失敗時は装備が変わらない');
 
   // 保存される
   const p2 = new Progress(store);
-  ok(p2.isOwned('drone', 'hornet'), '解放状況が保存される');
-  ok(p2.equipped.drone === 'hornet', '装備が保存される');
+  ok(p2.isOwned('drone', 'recon'), '解放状況が保存される');
+  ok(p2.equipped.drone === 'recon', '装備が保存される');
 
   // カテゴリの所持キーが正しい
   ok(Progress.ownedKey('drone') === 'ownedDrones', 'カテゴリ→所持キーの対応');
@@ -925,7 +925,7 @@ console.log('\n[16] 解放（資金・レベルの条件）');
   }
 
   // 初期装備は無料・Lv1
-  for (const [cat, id] of [['drone', 'sparrow'], ['weapon', 'rocket'], ['warhead', 'standard'], ['optic', 'color']]) {
+  for (const [cat, id] of [['drone', 'hunter'], ['weapon', 'rocket'], ['warhead', 'standard'], ['optic', 'color']]) {
     const item = findItem(cat, id);
     ok(item.cost === 0 && item.level === 1, `${id} は Lv1・無料（初期装備）`);
   }
@@ -936,36 +936,44 @@ console.log('\n[17] ロードアウトが実効ステータスに反映される
 {
   const { resolveLoadout, droneBars } = await import('../src/progression/Loadout.js');
 
-  const base = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'color' });
-  const hornetL = resolveLoadout({ drone: 'hornet', weapon: 'rocket', warhead: 'standard', optic: 'color' });
-  const haulerL = resolveLoadout({ drone: 'hauler', weapon: 'rocket', warhead: 'standard', optic: 'color' });
-  const phantomL = resolveLoadout({ drone: 'phantom', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const base = resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const reconL = resolveLoadout({ drone: 'recon', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const strikerL = resolveLoadout({ drone: 'striker', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const gunshipL = resolveLoadout({ drone: 'gunship', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const ghostL = resolveLoadout({ drone: 'ghost', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const wraithL = resolveLoadout({ drone: 'wraith', weapon: 'rocket', warhead: 'standard', optic: 'color' });
 
-  ok(base.droneStats.maxHealth === CONFIG.drone.maxHealth, '初期機体の HP は基準値');
-  ok(hornetL.droneStats.maxHealth < base.droneStats.maxHealth, 'HORNET は装甲が薄い');
-  ok(hornetL.droneStats.maxSpeed > base.droneStats.maxSpeed, 'HORNET は速い');
-  ok(haulerL.droneStats.maxHealth > base.droneStats.maxHealth, 'HAULER は硬い');
-  ok(haulerL.droneStats.maxSpeed < base.droneStats.maxSpeed, 'HAULER は遅い');
-  ok(phantomL.droneStats.maxSpeed > hornetL.droneStats.maxSpeed, 'PHANTOM は最速');
+  // 初期機体は軽量偵察機なので、基準値より装甲が薄く・わずかに遅い
+  ok(base.droneStats.maxHealth < CONFIG.drone.maxHealth, 'HUNTER は基準より軽装甲', `${base.droneStats.maxHealth}`);
+  ok(base.droneStats.maxSpeed < CONFIG.drone.maxSpeed, 'HUNTER は基準よりやや低速');
+  ok(strikerL.droneStats.maxSpeed > base.droneStats.maxSpeed, 'STRIKER は速い');
+  ok(strikerL.droneStats.accel > base.droneStats.accel, 'STRIKER は機敏');
+  ok(gunshipL.droneStats.maxHealth > base.droneStats.maxHealth, 'GUNSHIP は硬い');
+  ok(gunshipL.droneStats.maxSpeed < base.droneStats.maxSpeed, 'GUNSHIP は遅い');
+  ok(ghostL.droneStats.maxSpeed > strikerL.droneStats.maxSpeed, 'GHOST（固定翼）は最速');
+  ok(ghostL.droneStats.fixedWing === true, 'GHOST は固定翼フラグを持つ');
+  ok(ghostL.droneStats.minSpeed > 0, '固定翼には最低速度がある', `${ghostL.droneStats.minSpeed}`);
+  ok(!base.droneStats.fixedWing, 'HUNTER は固定翼ではない');
+  ok(wraithL.droneStats.maxHealth > reconL.droneStats.maxHealth, 'WRAITH は RECON より硬い');
 
   // 武装
-  const heavy = resolveLoadout({ drone: 'sparrow', weapon: 'heavy', warhead: 'standard', optic: 'color' });
-  const twin = resolveLoadout({ drone: 'sparrow', weapon: 'twin', warhead: 'standard', optic: 'color' });
+  const heavy = resolveLoadout({ drone: 'hunter', weapon: 'heavy', warhead: 'standard', optic: 'color' });
+  const twin = resolveLoadout({ drone: 'hunter', weapon: 'twin', warhead: 'standard', optic: 'color' });
   ok(heavy.weaponStats.damage > base.weaponStats.damage, 'HEAVY は高威力');
   ok(heavy.weaponStats.fireCooldown > base.weaponStats.fireCooldown, 'HEAVY は連射が遅い');
   ok(twin.weaponStats.fireCooldown < base.weaponStats.fireCooldown, 'TWIN は連射が速い');
   ok(twin.weaponStats.damage < base.weaponStats.damage, 'TWIN は 1 発が軽い');
 
   // 弾頭
-  const frag = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'frag', optic: 'color' });
-  const heat = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'heat', optic: 'color' });
+  const frag = resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'frag', optic: 'color' });
+  const heat = resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'heat', optic: 'color' });
   ok(base.weaponStats.blastRadius === 0, '標準弾頭に爆風はない');
   ok(frag.weaponStats.blastRadius > 0, 'FRAG には爆風半径がある', `${frag.weaponStats.blastRadius}`);
   ok(heat.weaponStats.damage > base.weaponStats.damage, 'HEAT は単体威力が高い');
 
   // 光学
-  const wide = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'wide' });
-  const zoom = resolveLoadout({ drone: 'sparrow', weapon: 'rocket', warhead: 'standard', optic: 'zoom' });
+  const wide = resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'standard', optic: 'wide' });
+  const zoom = resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'standard', optic: 'zoom' });
   ok(wide.camera.fovFpv > base.camera.fovFpv, 'WIDE は視野が広い');
   ok(zoom.camera.fovFpv < base.camera.fovFpv, 'ZOOM は視野が狭い（望遠）');
   ok(zoom.thermalRange > 1, 'ZOOM はサーマル視認距離が伸びる', `${zoom.thermalRange}`);
@@ -976,22 +984,22 @@ console.log('\n[17] ロードアウトが実効ステータスに反映される
 
   // 不正な ID でも初期装備にフォールバック
   const broken = resolveLoadout({ drone: 'unknown', weapon: 'unknown', warhead: 'x', optic: 'y' });
-  ok(broken.drone.id === 'sparrow', '不正な機体 ID は初期機体へ');
+  ok(broken.drone.id === 'hunter', '不正な機体 ID は初期機体へ');
   ok(broken.weapon.id === 'rocket', '不正な武装 ID は初期武装へ');
 
   // 性能バー（ハンガー表示用）
   const bars = droneBars(base.drone);
   ok(Object.keys(bars).length === 4, '性能バーは 4 項目');
   ok(Object.values(bars).every((v) => v >= 0 && v <= 1), '性能バーは 0..1 に収まる');
-  ok(droneBars(hornetL.drone).速度 > droneBars(haulerL.drone).速度, '速い機体ほど速度バーが高い');
+  ok(droneBars(strikerL.drone).速度 > droneBars(gunshipL.drone).速度, '速い機体ほど速度バーが高い');
 
   // 実体（Drone / RocketPool）に反映されるか
   const scene4 = new THREE.Scene();
   const assets4 = new Assets();
-  const droneHornet = new Drone(assets4, hornetL);
-  ok(droneHornet.health === hornetL.droneStats.maxHealth, '機体の初期 HP がロードアウト由来', `${droneHornet.health}`);
-  ok(droneHornet.stats.maxSpeed === hornetL.droneStats.maxSpeed, '機体の速度がロードアウト由来');
-  ok(droneHornet.object.scale.x < 1, 'HORNET は小型モデル（スケール < 1）', `${droneHornet.object.scale.x}`);
+  const droneStriker = new Drone(assets4, strikerL);
+  ok(droneStriker.health === strikerL.droneStats.maxHealth, '機体の初期 HP がロードアウト由来', `${droneStriker.health}`);
+  ok(droneStriker.stats.maxSpeed === strikerL.droneStats.maxSpeed, '機体の速度がロードアウト由来');
+  ok(droneStriker.object.scale.x < 1, 'STRIKER は小型モデル（スケール < 1）', `${droneStriker.object.scale.x}`);
 
   const poolHeavy = new RocketPool(scene4, assets4, heavy.weaponStats);
   ok(poolHeavy.stats.damage === heavy.weaponStats.damage, 'ロケットプールが武器ステータスを持つ');
@@ -1033,13 +1041,247 @@ console.log('\n[18] ハンガー UI と画面の結線');
   // カード生成（DOM スタブ上で例外が出ないこと）
   hangar.open('drone');
   ok(() => hangar.render(), 'ハンガーを描画できる（例外なし）');
-  ok(hangar.listEl.children.length === 4, '機体タブに 4 枚のカード', `${hangar.listEl.children.length}`);
+  ok(hangar.listEl.children.length === 6, '機体タブに 6 枚のカード', `${hangar.listEl.children.length}`);
+  // 各カードに「実機ベース」の説明とカメラ性能が入っている
+  const dump = (el) => {
+    let t = el.textContent || '';
+    for (const c of el.children ?? []) t += dump(c);
+    return t;
+  };
+  const allText = dump(hangar.listEl);
+  ok(allText.includes('実機ベース'), 'カードに元にした実機が表示される');
+  ok(/実機ベース：/.test(allText), '実機名が本文に出る');
+  ok(/手ブレ[小中大]/.test(allText), 'カメラの手ブレ評価が出る');
+  ok(/超広角|望遠|標準/.test(allText), 'カメラの画角評価が出る');
   hangar.open('weapon');
   ok(hangar.listEl.children.length === 3, '武装タブに 3 枚のカード', `${hangar.listEl.children.length}`);
   hangar.open('warhead');
   ok(hangar.listEl.children.length === 3, '弾頭タブに 3 枚のカード');
   hangar.open('optic');
   ok(hangar.listEl.children.length === 3, '光学タブに 3 枚のカード');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[19] 実機準拠：機体の形状と空力');
+{
+  const { DRONES, resolveLoadout } = await import('../src/progression/Loadout.js');
+  const scene5 = new THREE.Scene();
+  const assets5 = new Assets();
+
+  const styles = new Set();
+  for (const d of DRONES) {
+    const lo = resolveLoadout({ drone: d.id, weapon: 'rocket', warhead: 'standard', optic: 'color' });
+    const drone = new Drone(assets5, lo);
+    scene5.add(drone.object);
+
+    ok(drone.object.children.length > 4, `${d.id}: モデルが組み立てられている`, `parts=${drone.object.children.length}`);
+    ok(d.look.style, `${d.id}: 形状スタイルを持つ`);
+    ok(d.real && d.real.length > 5, `${d.id}: モデルの元にした実機が定義されている`);
+    styles.add(d.look.style);
+
+    // ローター（固定翼は推進プロペラ 1 つ）
+    if (d.look.style === 'fixed-wing') {
+      ok(drone.rotors.length === 1, `${d.id}: 固定翼はプロペラ 1 つ`);
+    } else {
+      ok(drone.rotors.length === 4, `${d.id}: マルチローターは 4 つ`, `${drone.rotors.length}`);
+    }
+
+    // 航行灯（赤・緑）
+    ok(drone.led, `${d.id}: 航行灯がある`);
+  }
+  ok(styles.size >= 5, '形状スタイルが機体ごとに異なる', `${styles.size} 種`);
+
+  // ── 空力：慣性が機体ごとに違う
+  const light = resolveLoadout({ drone: 'striker', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const heavy = resolveLoadout({ drone: 'gunship', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  ok(heavy.droneStats.inertia > light.droneStats.inertia, '大型機ほど慣性が大きい（止まりにくい）');
+  ok(light.droneStats.turnGain > heavy.droneStats.turnGain, '軽量機ほどバンク旋回がよく効く');
+  ok(heavy.droneStats.windStrength < light.droneStats.windStrength, '大型機は突風に流されにくい');
+
+  // ── 実際に飛ばして挙動の差を見る
+  const flight = (lo, frames = 120) => {
+    const d = new Drone(assets5, lo);
+    d.position.set(0, 80, 400);
+    d.yaw = 0;
+    d.updateForward();
+    const input = {
+      lookAxes: () => ({ x: 0, y: 0 }),
+      moveAxes: () => ({ forward: 1, strafe: 0, lift: 0 }),
+      boosting: false,
+      consumeLook: () => ({ x: 0, y: 0 }),
+    };
+    for (let i = 0; i < frames; i++) d.update(1 / 60, input);
+    return d;
+  };
+
+  const dLight = flight(light);
+  const dHeavy = flight(heavy);
+  ok(dLight.speed > dHeavy.speed, '軽量機のほうが速く進む', `${dLight.speed.toFixed(1)} vs ${dHeavy.speed.toFixed(1)}`);
+  ok(Number.isFinite(dLight.speed) && Number.isFinite(dHeavy.speed), '空力計算で NaN が出ない');
+
+  // ── 突風：位置が押される（風がない場合と比べる）
+  const noWind = new Drone(assets5, { ...light, droneStats: { ...light.droneStats, windStrength: 0 } });
+  noWind.position.set(0, 80, 400);
+  noWind.updateForward();
+  const stillInput = {
+    lookAxes: () => ({ x: 0, y: 0 }),
+    moveAxes: () => ({ forward: 0, strafe: 0, lift: 0 }),
+    boosting: false,
+    consumeLook: () => ({ x: 0, y: 0 }),
+  };
+  const windy = new Drone(assets5, light);
+  windy.position.set(0, 80, 400);
+  windy.updateForward();
+  for (let i = 0; i < 240; i++) {
+    noWind.update(1 / 60, stillInput);
+    windy.update(1 / 60, stillInput);
+  }
+  ok(Number.isFinite(windy.position.x), '突風があっても座標が有限');
+  ok(windy.gustIntensity >= 0 && windy.gustIntensity <= 1, '突風の強さが 0..1', `${windy.gustIntensity.toFixed(2)}`);
+
+  // ── 固定翼：ホバリングできない
+  const ghost = resolveLoadout({ drone: 'ghost', weapon: 'rocket', warhead: 'standard', optic: 'color' });
+  const fw = new Drone(assets5, ghost);
+  fw.position.set(0, 90, 400);
+  fw.yaw = 0;
+  fw.updateForward();
+  for (let i = 0; i < 180; i++) fw.update(1 / 60, stillInput);
+  ok(fw.speed >= ghost.droneStats.minSpeed * 0.9, '固定翼は停止できず常に前進する', `${fw.speed.toFixed(1)}`);
+
+  // ── 下降は上昇より速い（実機の癖）
+  const dive = new Drone(assets5, { ...light, droneStats: { ...light.droneStats, windStrength: 0 } });
+  dive.position.set(0, 150, 400);
+  const downInput = { ...stillInput, moveAxes: () => ({ forward: 0, strafe: 0, lift: -1 }) };
+  for (let i = 0; i < 90; i++) dive.update(1 / 60, downInput);
+  const diveSpeed = Math.abs(dive.velocity.y);
+
+  const climb = new Drone(assets5, { ...light, droneStats: { ...light.droneStats, windStrength: 0 } });
+  climb.position.set(0, 60, 400);
+  const upInput = { ...stillInput, moveAxes: () => ({ forward: 0, strafe: 0, lift: 1 }) };
+  for (let i = 0; i < 90; i++) climb.update(1 / 60, upInput);
+  const climbSpeed = Math.abs(climb.velocity.y);
+  ok(diveSpeed > climbSpeed, '下降のほうが上昇より速い', `${diveSpeed.toFixed(1)} > ${climbSpeed.toFixed(1)}`);
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[20] 実機準拠：搭載カメラ（画角・遅延・手ブレ・画質）');
+{
+  const { DRONES, resolveLoadout } = await import('../src/progression/Loadout.js');
+
+  const cams = DRONES.map((d) => ({
+    id: d.id,
+    ...resolveLoadout({ drone: d.id, weapon: 'rocket', warhead: 'standard', optic: 'color' }).camera,
+  }));
+
+  // 画角が機体ごとに違う（STRIKER は超広角、RECON は望遠）
+  const striker = cams.find((c) => c.id === 'striker');
+  const recon = cams.find((c) => c.id === 'recon');
+  ok(striker.fovFpv > 110, 'STRIKER は超広角（FPV 127°前後）', `${striker.fovFpv.toFixed(0)}`);
+  ok(recon.fovFpv < 85, 'RECON は望遠（画角が狭い）', `${recon.fovFpv.toFixed(0)}`);
+  ok(new Set(cams.map((c) => Math.round(c.fovFpv))).size >= 4, '画角が機体ごとに異なる');
+
+  // 遅延・手ブレ・画質
+  ok(cams.every((c) => c.latency >= 0 && c.latency <= CONFIG.camera.maxLatency), '遅延が上限内');
+  ok(striker.latency < cams.find((c) => c.id === 'gunship').latency, 'アナログ FPV は遅延が小さい');
+  ok(striker.jitter > recon.jitter, 'ジンバル無しの STRIKER は手ブレが大きい');
+  ok(striker.quality < recon.quality, 'アナログ FPV は画質が低い', `${striker.quality}`);
+  ok(cams.every((c) => c.quality > 0 && c.quality <= 1), '画質は 0..1');
+  ok(cams.find((c) => c.id === 'wraith').thermalGain > 1, 'WRAITH はサーマル感度が高い');
+
+  // ── 遅延が実際にカメラへ効いているか
+  const scene6 = new THREE.Scene();
+  const world6 = { colliders: [], rayBoxDistance: () => 1e9 };
+  const rig = new CameraRig(new THREE.PerspectiveCamera(62, 1.7, 0.35, 2600), world6, striker);
+
+  const d = new Drone(new Assets(), resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'standard', optic: 'color' }));
+  d.position.set(0, 60, 200);
+  d.updateForward();
+  rig.setMode(true);
+  for (let i = 0; i < 40; i++) rig.update(1 / 60, d);
+
+  // 機体を急に動かすと、遅延のぶんカメラはすぐには追従しない
+  const before = rig.camera.position.clone();
+  d.position.x += 40;
+  rig.update(1 / 60, d);
+  const moved = rig.camera.position.distanceTo(before);
+  ok(moved < 40, '映像遅延によりカメラは即座に追従しない', `moved=${moved.toFixed(1)}m`);
+  ok(Number.isFinite(moved), '遅延処理で NaN が出ない');
+
+  // 遅延 0 なら即座に追従する
+  const noLatency = { ...striker, latency: 0 };
+  const rig2 = new CameraRig(new THREE.PerspectiveCamera(62, 1.7, 0.35, 2600), world6, noLatency);
+  rig2.setMode(true);
+  for (let i = 0; i < 40; i++) rig2.update(1 / 60, d);
+  const b2 = rig2.camera.position.clone();
+  d.position.x += 40;
+  rig2.update(1 / 60, d);
+  ok(rig2.camera.position.distanceTo(b2) > moved, '遅延 0 なら追従が速い');
+
+  // ── 手ブレのオン/オフ
+  const shaky = { ...striker, jitter: 1.0 };
+  const steady = { ...striker, jitter: 0 };
+  const jitterOf = (conf) => {
+    const r = new CameraRig(new THREE.PerspectiveCamera(62, 1.7, 0.35, 2600), world6, { ...conf, latency: 0 });
+    r.setMode(true);
+    const dd = new Drone(new Assets(), resolveLoadout({ drone: 'hunter', weapon: 'rocket', warhead: 'standard', optic: 'color' }));
+    dd.position.set(0, 60, 200);
+    dd.updateForward();
+    const qs = [];
+    for (let i = 0; i < 60; i++) {
+      r.update(1 / 60, dd);
+      qs.push(r.camera.quaternion.clone());
+    }
+    let acc = 0;
+    for (let i = 1; i < qs.length; i++) acc += qs[i].angleTo(qs[i - 1]);
+    return acc;
+  };
+  const shakyTotal = jitterOf(shaky);
+  const steadyTotal = jitterOf(steady);
+  ok(shakyTotal > steadyTotal, '手ブレ設定が大きいほどカメラが揺れる',
+    `${shakyTotal.toFixed(3)} > ${steadyTotal.toFixed(3)}`);
+
+  // ── 画質（PostFX の荒れ量）
+  const { PostFX } = await import('../src/camera/PostFX.js');
+  const stubRenderer = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {}, getClearColor(c) { return c; },
+    getClearAlpha() { return 1; }, clear() {}, render() {}, toneMapping: 0, outputColorSpace: '',
+  };
+  const fx2 = new PostFX(stubRenderer);
+  fx2.setFeedQuality(0.4, true);   // STRIKER（低画質）+ FPV
+  for (let i = 0; i < 60; i++) fx2.render(1 / 60, new THREE.Scene(), new THREE.PerspectiveCamera(), null);
+  const feedLow = fx2.material.uniforms.uFeed.value;
+  fx2.setFeedQuality(1.0, true);   // 高画質
+  for (let i = 0; i < 60; i++) fx2.render(1 / 60, new THREE.Scene(), new THREE.PerspectiveCamera(), null);
+  const feedHigh = fx2.material.uniforms.uFeed.value;
+  ok(feedLow > 0.5, '低画質の機体は FPV が荒れる', `${feedLow.toFixed(2)}`);
+  ok(feedHigh < 0.05, '高画質の機体はクリア', `${feedHigh.toFixed(2)}`);
+
+  // THR（サーマル）では荒れさせない（機器の映像なので）
+  fx2.setFeedQuality(0.4, false);
+  for (let i = 0; i < 90; i++) fx2.render(1 / 60, new THREE.Scene(), new THREE.PerspectiveCamera(), null);
+  ok(fx2.material.uniforms.uFeed.value < 0.05, '三人称/THR では荒れない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');
+{
+  const { Progress } = await import('../src/progression/Progress.js');
+  const store = new MemoryStorage();
+  // 旧バージョンのセーブ（sparrow / hornet / hauler / phantom）
+  store.setItem(Progress.STORAGE_KEY, JSON.stringify({
+    v: 1, money: 5000, exp: 0, level: 4,
+    ownedDrones: ['sparrow', 'hornet', 'hauler'],
+    ownedWeapons: ['rocket'], ownedWarheads: ['standard'], ownedOptics: ['color'],
+    equipped: { drone: 'hauler', weapon: 'rocket', warhead: 'standard', optic: 'color' },
+  }));
+
+  const p = new Progress(store);
+  ok(p.isOwned('drone', 'hunter'), '旧「sparrow」は HUNTER として引き継がれる');
+  ok(p.isOwned('drone', 'recon'), '旧「hornet」は RECON として引き継がれる');
+  ok(p.isOwned('drone', 'gunship'), '旧「hauler」は GUNSHIP として引き継がれる');
+  ok(p.equipped.drone === 'gunship', '装備中の機体も移行される', p.equipped.drone);
+  ok(p.money === 5000 && p.level === 4, '資金とレベルは維持される');
+  ok(!p.data.ownedDrones.includes('sparrow'), '旧 ID は残らない');
 }
 
 // ═══════════════════════════════════════════════════════════

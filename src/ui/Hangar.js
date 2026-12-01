@@ -1,6 +1,6 @@
 import {
   CATEGORIES, DRONES, WEAPONS, WARHEADS, OPTICS,
-  droneBars, findItem,
+  cameraLabel, droneBars, findItem,
 } from '../progression/Loadout.js';
 import { Progress } from '../progression/Progress.js';
 
@@ -160,9 +160,19 @@ export class Hangar {
     desc.textContent = item.desc;
     body.appendChild(desc);
 
-    // 機体は性能バー、装備は効果の数値
+    // 機体は「元にした実機」＋性能バー、装備は効果の数値
     if (category === 'drone') {
+      if (item.real) {
+        const real = document.createElement('div');
+        real.className = 'hg-real';
+        real.textContent = `実機ベース：${item.real}`;
+        body.appendChild(real);
+      }
       body.appendChild(barsEl(droneBars(item)));
+      const cam = document.createElement('div');
+      cam.className = 'hg-cam';
+      cam.textContent = cameraLabel(item);
+      body.appendChild(cam);
     } else {
       body.appendChild(effectEl(category, item));
     }

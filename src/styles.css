@@ -881,6 +881,19 @@ kbd {
   color: rgba(232, 246, 251, 0.5);
 }
 
+.hg-real {
+  margin-top: 3px;
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  color: rgba(120, 230, 255, 0.55);
+}
+.hg-cam {
+  margin-top: 5px;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(232, 246, 251, 0.42);
+}
+
 .hg-bars { margin-top: 6px; display: grid; gap: 3px; max-width: 260px; }
 .hg-bar-row { display: flex; align-items: center; gap: 6px; }
 .hg-bar-k { font-size: 8.5px; color: rgba(232, 246, 251, 0.45); width: 24px; flex: 0 0 24px; }
@@ -978,6 +991,7 @@ kbd {
     min-width: 0;
   }
   .hg-desc { font-size: 9px; }
+  .hg-real, .hg-cam { font-size: 8.5px; }
   .hg-title-block h2 { font-size: 16px; }
   .hg-money { font-size: 12px; }
   .profile { font-size: 10px; gap: 7px; padding: 6px 11px; }
@@ -985,3 +999,6 @@ kbd {
   .reward { margin-top: 14px; padding: 10px 12px; }
   .rw-v { font-size: 14px; }
 }
+
+/* 突風インジケータ（設計書 §14.2） */
+.v.gust { letter-spacing: -0.08em; font-size: 11px; color: rgba(232, 246, 251, 0.6); }

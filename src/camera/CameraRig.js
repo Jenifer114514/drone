@@ -52,6 +52,21 @@ export class CameraRig {
     this.shakeTime = 0;
 
     this.fpvRoll = 0;
+
+    // ── 搭載カメラの再現（設計書 §14.3）
+    /** 映像遅延のヒストリ（FPV のみ遅延をかける） */
+    this.history = [];
+    this.historyInterval = 1 / 60;
+    this.historyAccum = 0;
+    this.noiseT = 0;
+
+    // 初回フレームから使えるよう、機体位置を仮置きする
+    // （未初期化のまま #evalFpv が走ると NaN になるため）
+    this.history.push({
+      t: performance.now() * 0.001,
+      px: 0, py: CONFIG.drone.spawn.y, pz: CONFIG.drone.spawn.z,
+      yaw: 0, pitch: -0.12, bank: 0,
+    });
   }
 
   /** @param {boolean} fpv */
@@ -169,24 +184,77 @@ export class CameraRig {
   }
 
   // ───────────────────────── FPV ─────────────────────────
+  /**
+   * FPV カメラ。実機の搭載カメラを再現する（設計書 §14.3）：
+   *  - 映像遅延：数フレーム前の機体状態からカメラ姿勢を作る（latency）
+   *  - 手ブレ：ジンバル無し/風の強さに応じて揺れる（jitter × 突風）
+   */
   #evalFpv(drone, dt) {
-    // 機体のマウント位置（ローカル → ワールド）
-    const local = drone.fpvMountLocal;
-    _m4.makeRotationY(drone.yaw);
-    local.applyMatrix4(_m4);
-    this.fpvPos.copy(drone.position).add(local);
+    const cf = this.conf;
+    const latency = Math.min(cf.maxLatency ?? 0.13, (cf.latency ?? 0) );
 
-    // 向き：ヨー / ピッチ + 機体のバンクを強めに反映（没入感）
-    this.fpvRoll += (drone.bank * 0.55 - this.fpvRoll) * Math.min(1, dt * 10);
-    _euler.set(drone.pitch, drone.yaw, this.fpvRoll, 'YXZ');
+    // ── 遅延バッファ（一定間隔で機体状態を記録し、latency 秒前の状態を使う）
+    this.historyAccum += dt;
+    if (this.historyAccum >= this.historyInterval || this.history.length === 0) {
+      this.historyAccum = 0;
+      this.history.push({
+        t: performance.now() * 0.001,
+        px: drone.position.x, py: drone.position.y, pz: drone.position.z,
+        yaw: drone.yaw, pitch: drone.pitch, bank: drone.bank,
+      });
+      // 0.2 秒ぶんだけ保持（メモリと精度のバランス）
+      while (this.history.length > 1 && performance.now() * 0.001 - this.history[0].t > 0.22) {
+        this.history.shift();
+      }
+    }
+
+    let src = drone;
+    if (latency > 0.001 && this.history.length > 0) {
+      const nowT = performance.now() * 0.001;
+      const want = nowT - latency;
+      // 目的の時刻に最も近いスナップショットを選ぶ
+      let best = this.history[0];
+      let bestDiff = Infinity;
+      for (const h of this.history) {
+        const d2 = Math.abs(h.t - want);
+        if (d2 < bestDiff) { bestDiff = d2; best = h; }
+      }
+      src = best;
+    }
+
+    // ── 位置（機体のローカルマウント → ワールド）
+    // src は「ヒストリのスナップショット」か「ドローン本体」のどちらか
+    const px = src.px ?? src.position.x;
+    const py = src.py ?? src.position.y;
+    const pz = src.pz ?? src.position.z;
+    const syaw = src.yaw;
+    const spitch = src.pitch;
+    const sbank = src.bank ?? 0;
+
+    const local = drone.fpvMountLocal;
+    _m4.makeRotationY(syaw);
+    local.applyMatrix4(_m4);
+    this.fpvPos.set(px, py, pz).add(local);
+
+    // ── 向き：ヨー / ピッチ + バンク（没入感）
+    this.fpvRoll += (sbank * 0.55 - this.fpvRoll) * Math.min(1, dt * 10);
+    _euler.set(spitch, syaw, this.fpvRoll, 'YXZ');
     this.fpvQuat.setFromEuler(_euler);
 
-    // わずかな手ブレ（FPV の「機体に載っている」感じ）
-    const t = performance.now() * 0.001;
-    const jx = Math.sin(t * 7.3) * 0.0016 + Math.sin(t * 13.1) * 0.0009;
-    const jy = Math.sin(t * 5.7 + 1.3) * 0.0013;
-    _q2.setFromEuler(_euler.set(jy, jx, 0, 'YXZ'));
-    this.fpvQuat.multiply(_q2);
+    // ── 手ブレ：機体の揺れ＋突風。jitter が大きい機体ほど揺れる
+    this.noiseT += dt;
+    const jit = (cf.jitter ?? 0) * (0.35 + (drone.gustIntensity ?? 0) * 1.4);
+    if (jit > 0.001) {
+      const t = this.noiseT;
+      const jx = (Math.sin(t * 27.3) * 0.6 + Math.sin(t * 41.1 + 1.7) * 0.4) * 0.0042 * jit;
+      const jy = (Math.sin(t * 23.7 + 1.3) * 0.6 + Math.sin(t * 37.9) * 0.4) * 0.0038 * jit;
+      const jr = (Math.sin(t * 19.1 + 2.4) * 0.5 + Math.sin(t * 31.3) * 0.5) * 0.006 * jit;
+      _q2.setFromEuler(_euler.set(jy, jx, jr, 'YXZ'));
+      this.fpvQuat.multiply(_q2);
+      // 位置の揺れ（実機は機体の振動が映像に乗る）
+      this.fpvPos.x += Math.sin(t * 33.1) * 0.012 * jit;
+      this.fpvPos.y += Math.sin(t * 29.7 + 1.1) * 0.014 * jit;
+    }
   }
 
   /**
@@ -203,10 +271,14 @@ export class CameraRig {
   /** 光学装備の変更を反映する */
   setCameraConfig(cameraConfig) {
     this.conf = cameraConfig;
+    this.history.length = 0; // 遅延バッファはリセット（機体変更で姿勢が飛ばないように）
+    this.historyAccum = 0;
   }
 
   reset() {
     this.initialized = false;
+    this.history.length = 0;
+    this.historyAccum = 0;
     this.blend = 0;
     this.targetBlend = 0;
     this.shake = 0;
