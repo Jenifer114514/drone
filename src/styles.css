@@ -39,6 +39,17 @@ html, body {
   touch-action: none;
 }
 
+/*
+ * スティックは「見た目だけ」のレイヤ。
+ * ここで pointer-events を切っておかないと、スティックの円（または元の矩形）が
+ * 下にある FIRE / ▲▼ のタップを吸ってしまい「反応しないボタン」になる。
+ * 入力は #touchui 親（全面）で受けるので、切ってもスティックは動く。
+ */
+#touchui .stick,
+#touchui .stick * {
+  pointer-events: none;
+}
+
 /* スティックとボタンは UI レイヤ */
 #touchui { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
 #touchui .stick,
@@ -378,7 +389,8 @@ kbd {
   width: 92px;
   height: 92px;
   right: calc(30px + var(--safe-r));
-  bottom: calc(140px + var(--safe-b));
+  /* 下のモード切替（3RD/NOR）と指の太さぶん離す */
+  bottom: calc(168px + var(--safe-b));
   border-color: rgba(255, 77, 94, 0.55);
   background: radial-gradient(circle at 42% 36%, rgba(255, 77, 94, 0.3), rgba(28, 8, 12, 0.55) 70%);
   color: #ffd9dd;
@@ -391,10 +403,13 @@ kbd {
 }
 
 .btn.small {
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   font-size: 17px;
   position: relative;
+  /* 見た目の円より広い「触れてよい領域」を持たせる（設計書 §3.1 追記） */
+  min-width: 56px;
+  min-height: 56px;
 }
 .btn.tiny {
   width: 40px;
@@ -416,12 +431,13 @@ kbd {
 .btn-col[data-col='lift'] {
   left: calc(24px + var(--safe-l));
   top: 92px;
+  gap: 14px;
 }
 .btn-col[data-col='mode'] {
   right: calc(30px + var(--safe-r));
-  bottom: calc(26px + var(--safe-b));
+  bottom: calc(30px + var(--safe-b));
   flex-direction: row;
-  gap: 12px;
+  gap: 14px;
 }
 
 .btn.mode .lbl { font-size: 11px; letter-spacing: 0.14em; }
@@ -435,8 +451,8 @@ kbd {
 
 /* 横画面の小さい端末では少し詰める */
 @media (max-height: 430px) {
-  .btn.fire { width: 76px; height: 76px; bottom: calc(112px + var(--safe-b)); }
-  .btn.small { width: 46px; height: 46px; font-size: 15px; }
+  .btn.fire { width: 76px; height: 76px; bottom: calc(150px + var(--safe-b)); }
+  .btn.small { width: 52px; height: 52px; min-width: 52px; min-height: 52px; font-size: 15px; }
   .stick { bottom: calc(80px + var(--safe-b)); }
   .btn-col[data-col='lift'] { top: 76px; }
 }
@@ -447,11 +463,11 @@ kbd {
 }
 #touchui.portrait .btn.fire {
   right: calc(22px + var(--safe-r));
-  bottom: calc(168px + var(--safe-b));
+  bottom: calc(186px + var(--safe-b));
 }
 #touchui.portrait .btn-col[data-col='mode'] {
   right: calc(22px + var(--safe-r));
-  bottom: calc(58px + var(--safe-b));
+  bottom: calc(64px + var(--safe-b));
 }
 #touchui.portrait .btn-col[data-col='lift'] {
   left: calc(22px + var(--safe-l));

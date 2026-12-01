@@ -22,12 +22,12 @@ import { CONFIG } from '../config.js';
 const HEAT_VS = /* glsl */ `
   varying float vHeat;
   varying float vFacing;
-  #ifdef USE_INSTANCING
-    varying float vInst;
-  #endif
+  varying vec3 vNormalW;
   void main() {
     vHeat = 0.0;
     vFacing = 1.0;
+    // 法線をワールド空間へ（形状の起伏を熱マスクに残すため）
+    vNormalW = normalize(mat3(modelMatrix) * normal);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
   }
@@ -39,8 +39,15 @@ const HEAT_FS = /* glsl */ `
   uniform float uOpacity;
   varying float vHeat;
   varying float vFacing;
+  varying vec3 vNormalW;
   void main() {
-    gl_FragColor = vec4(uColor, uOpacity * (0.35 + uHeat * 0.65));
+    // 空に近い面は冷たく、地面に近い面は暖かい＝地形の起伏が読める（設計書 §6.2 改）
+    float up = clamp(vNormalW.y * 0.5 + 0.5, 0.0, 1.0);
+    float shade = mix(0.72, 1.0, up);
+    // 面の向きでわずかに明暗を付ける（のっぺりした単色を避ける）
+    float facing = clamp(dot(normalize(vNormalW), vec3(0.45, 0.8, 0.35)), 0.0, 1.0);
+    shade *= mix(0.86, 1.06, facing);
+    gl_FragColor = vec4(uColor * shade, uOpacity * (0.35 + uHeat * 0.65));
   }
 `;
 

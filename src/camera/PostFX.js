@@ -80,8 +80,28 @@ const FRAG = /* glsl */ `
     float line = 0.5 + 0.5 * sin(uv.y * uResolution.y * 0.7);
     thr *= 1.0 - uScan * line * 0.16;
 
-    // 熱がほぼ無い領域は暗く沈める（コントラストで索敵しやすく）
-    thr *= 0.55 + 0.45 * smoothstep(0.0, 0.25, h);
+    // 地形の起伏（熱マスクに焼いた面の明暗）を残したまま持ち上げる。
+    // 以前は 0.55 倍まで沈めていたため地形がほぼ黒く潰れていた（設計書 §6.2 改）。
+    // 熱源（h が高い）は白く残し、地形は「見えるが熱源より暗い」バランスにする。
+    float terrain = smoothstep(0.0, 0.28, h);
+    thr *= 0.80 + 0.20 * terrain;
+
+    // 低熱域にわずかな環境光を足して、建物の稜線と地面の境目を読めるようにする
+    thr += vec3(0.22, 0.28, 0.42) * (1.0 - terrain);
+
+    // 稜線を立てる（エッジを強調して地形の形が分かるように）
+    vec2 px = 1.0 / uResolution;
+    float hL = texture2D(uThermal, uv - vec2(px.x, 0.0)).r;
+    float hR = texture2D(uThermal, uv + vec2(px.x, 0.0)).r;
+    float hD = texture2D(uThermal, uv - vec2(0.0, px.y)).r;
+    float hU = texture2D(uThermal, uv + vec2(0.0, px.y)).r;
+    float edge = abs(hL - hR) + abs(hD - hU);
+    thr += vec3(0.30, 0.42, 0.62) * clamp(edge * 14.0, 0.0, 0.6) * (1.0 - terrain);
+
+    // 熱源（建物・戦車・兵士）は白く飛ばして「索敵しやすい」状態を保つ。
+    // 地形を持ち上げた分、熱源との差をここで稼ぐ。
+    float hot = smoothstep(0.35, 1.0, h);
+    thr = mix(thr, uHot, hot * 0.8);
 
     vec3 col = mix(nor, thr, uMix);
 

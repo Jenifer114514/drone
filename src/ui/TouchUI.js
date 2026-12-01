@@ -34,21 +34,36 @@ export class TouchUI {
   }
 
   #bindButtons() {
+    /**
+     * 押している間だけ効くボタン。
+     * 指が少しずれて円から外れても「離した」扱いにしない（capture が効かない環境向けに
+     * pointerleave の代わりに document の pointerup で確実に解除する）。
+     */
     const press = (el, onDown, onUp) => {
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        el.classList.add('held');
-        el.setPointerCapture?.(e.pointerId);
-        onDown?.();
-      });
+      /** @type {number|null} */
+      let activeId = null;
       const up = () => {
+        if (activeId === null) return;
+        activeId = null;
         el.classList.remove('held');
         onUp?.();
       };
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        // 既に別の指で押されている場合は無視（二重発火を防ぐ）
+        if (activeId !== null) return;
+        activeId = e.pointerId;
+        el.classList.add('held');
+        onDown?.();
+        // 要素に capture できるなら取る（指が外れても up が来る）
+        try { el.setPointerCapture?.(e.pointerId); } catch { /* 取れなくても下の保険で解除できる */ }
+      });
       el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up);
-      el.addEventListener('pointerleave', up);
+      // capture が使えない環境の保険：どの指を離してもこのボタンの押下は解除する
+      document.addEventListener('pointerup', up);
+      window.addEventListener('blur', up);
     };
 
     press(this.fireBtn, () => this.input.setFire(true), () => this.input.setFire(false));

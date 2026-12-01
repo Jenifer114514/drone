@@ -8,6 +8,7 @@
  *   node test/smoke.mjs
  */
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
 
 // ── ブラウザ API の最小スタブ（Hud / Screens の DOM 参照を検証するため）
 globalThis.performance ??= { now: () => Date.now() };
@@ -1261,6 +1262,66 @@ console.log('\n[20] 実機準拠：搭載カメラ（画角・遅延・手ブレ
   for (let i = 0; i < 90; i++) fx2.render(1 / 60, new THREE.Scene(), new THREE.PerspectiveCamera(), null);
   ok(fx2.material.uniforms.uFeed.value < 0.05, '三人称/THR では荒れない');
 }
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[22] タッチ UI：ボタンが重ならず押せる');
+{
+  // 実寸の CSS を読んで、ボタン同士が重ならないことを確認する（ブラウザ無しで検証）
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+
+  // スティックは見た目だけ（pointer-events: none）でボタンのタップを吸わない
+  ok(/#touchui \.stick[^{]*{[^}]*pointer-events:\s*none/s.test(css), 'スティックはポインタを透過する');
+  // 触れてよい領域の最小サイズ（44px 以上）を確保
+  const small = css.match(/\.btn\.small\s*{[^}]*min-width:\s*(\d+)px/s);
+  ok(small && Number(small[1]) >= 44, '小ボタンの最小タップ領域が 44px 以上', small?.[1]);
+  // fire と mode の列が縦に重ならない距離を取っている
+  const fireBottom = css.match(/\.btn\.fire\s*{[^}]*bottom:\s*calc\((\d+)px/s);
+  const modeBottom = css.match(/\.btn-col\[data-col='mode'\]\s*{[^}]*bottom:\s*calc\((\d+)px/s);
+  ok(fireBottom && modeBottom, 'FIRE とモード列の位置が定義されている');
+  const fireH = css.match(/\.btn\.fire\s*{[^}]*height:\s*(\d+)px/s);
+  const modeH = css.match(/\.btn\.small\s*{[^}]*height:\s*(\d+)px/s);
+  const gap = Number(fireBottom[1]) - (Number(modeBottom[1]) + Number(modeH[1]));
+  ok(gap >= 44, 'FIRE の下端とモードボタンの上端が指の太さぶん離れている', `${gap}px`);
+  void fireH;
+
+  // すべての操作ボタンに data-action がある（無いとスティックに食われる）
+  for (const id of ['btnFire', 'btnUp', 'btnDown', 'btnView', 'btnCam', 'btnPause']) {
+    const re = new RegExp(`<button id="${id}"[^>]*data-action=`);
+    ok(re.test(html), `${id} に data-action がある`);
+  }
+
+  // 押下中は指がずれても解除しない実装（document の pointerup で解除）
+  const ui = readFileSync(new URL('../src/ui/TouchUI.js', import.meta.url), 'utf8');
+  ok(/document\.addEventListener\('pointerup', up\)/.test(ui), '指が外れても押下状態が残らない');
+  ok(!/pointerleave', up/.test(ui), '円から外れただけで発射が止まらない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[23] サーマル：地形が見える');
+{
+  const fx = readFileSync(new URL('../src/camera/PostFX.js', import.meta.url), 'utf8');
+  const tp = readFileSync(new URL('../src/camera/ThermalPass.js', import.meta.url), 'utf8');
+  const { CONFIG } = await import('../src/config.js');
+
+  // 地形の熱レベルが 0 でない（真っ黒に潰れない）
+  ok(CONFIG.thermal.groundHeat >= 0.2, '地面の熱レベルが下げすぎていない', `${CONFIG.thermal.groundHeat}`);
+  ok(CONFIG.thermal.buildingHeat >= 0.3, '建物の熱レベルが読み取れる', `${CONFIG.thermal.buildingHeat}`);
+
+  // 熱マスクに面の向き（法線）が焼かれている＝起伏が単色にならない
+  ok(/vNormalW/.test(tp), '熱マスクが法線を持つ');
+  ok(/mat3\(modelMatrix\) \* normal/.test(tp), 'ワールド法線を計算している');
+
+  // PostFX：地形を持ち上げつつ、熱源は白く残す
+  ok(/float terrain = smoothstep/.test(fx), '地形の明るさを分離している');
+  ok(/float hot = smoothstep\(0.35, 1.0, h\)/.test(fx), '熱源をハイライトしている');
+  ok(/uHot, hot \* 0\.8/.test(fx), '熱源が高温色に寄る');
+  // 以前の「0.55 倍まで沈める」処理が残っていないこと（地形が潰れる原因）
+  ok(!/thr \*= 0\.55 \+ 0\.45/.test(fx), '地形を暗く潰す旧処理が残っていない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');
 
 // ═══════════════════════════════════════════════════════════
 console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');
