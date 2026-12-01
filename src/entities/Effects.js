@@ -247,6 +247,25 @@ export class Effects {
     }
   }
 
+  /** 民家の煙突の煙・残り火（設計書 §5.2 の「生きている」表現） */
+  smokeEmber(p) {
+    this.#emit(p.x, p.y, p.z,
+      (Math.random() - 0.5) * 1.2, 2.4 + Math.random() * 1.4, (Math.random() - 0.5) * 1.2,
+      {
+        life: 1.6 + Math.random() * 1.2,
+        size0: 2.2,
+        size1: 14 + Math.random() * 8,
+        drag: 0.55,
+        gravity: -0.35,
+        r: 0.4, g: 0.38, b: 0.38,
+      });
+    if (Math.random() > 0.6) {
+      this.#emit(p.x, p.y, p.z,
+        (Math.random() - 0.5) * 0.8, 3.2, (Math.random() - 0.5) * 0.8,
+        { life: 0.5, size0: 1.4, size1: 0.2, drag: 1.2, r: 1, g: 0.62, b: 0.2 });
+    }
+  }
+
   /** 地面の土煙（着弾時） */
   dust(p) {
     for (let i = 0; i < 16; i++) {

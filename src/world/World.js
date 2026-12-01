@@ -252,17 +252,19 @@ export class World {
 
   // ───────────────────────── 目標配置 ─────────────────────────
   #buildTargetLayout() {
-    // 設計書 §5.3：序盤レーダー多め → 後半に対空砲。
+    // 設計書 §5.3：序盤は撃つだけの目標（レーダー・民家・塹壕）、後半に戦車・対空砲。
     // 座標は手置き（プロトタイプ）。データ駆動なので後から JSON 化できる。
     this.targetSpawns = [
-      { type: 'RADAR',  x:   0,  z:  -60 },
-      { type: 'RADAR',  x: 190,  z:   40 },
-      { type: 'SUPPLY', x: -170, z:  120 },
-      { type: 'AA',     x: -230, z: -140 },
-      { type: 'RADAR',  x: 120,  z: -260 },
-      { type: 'AA',     x:  60,  z:  250 },
-      { type: 'SUPPLY', x: -330, z:  -20 },
-      { type: 'AA',     x: 300,  z:  200 },
+      { type: 'HOUSE',  x:  140, z:  -40 },
+      { type: 'TRENCH', x:  -60, z:  -80 },
+      { type: 'RADAR',  x:  -30, z:  190 },
+      { type: 'HOUSE',  x: -180, z:  110 },
+      { type: 'SUPPLY', x: -300, z:  -10 },
+      { type: 'TANK',   x:  120, z: -240 },
+      { type: 'TRENCH', x: -200, z: -190 },
+      { type: 'AA',     x:   30, z:  290 },
+      { type: 'TANK',   x:  290, z:  170 },
+      { type: 'RADAR',  x: -120, z: -300 },
     ];
   }
 

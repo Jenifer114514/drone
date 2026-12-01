@@ -20,6 +20,7 @@ export class Screens {
     this.rKills = document.getElementById('rsKills');
     this.rTime = document.getElementById('rsTime');
     this.rAcc = document.getElementById('rsAcc');
+    this.rThr = document.getElementById('rsThr');
   }
 
   showTitle() {
@@ -54,5 +55,6 @@ export class Screens {
     this.rKills.textContent = `${r.kills} / ${r.total}`;
     this.rTime.textContent = fmtTime(r.timeUsed);
     this.rAcc.textContent = `${r.accuracy.toFixed(0)}%`;
+    if (this.rThr) this.rThr.textContent = String(r.thermalUses ?? 0);
   }
 }

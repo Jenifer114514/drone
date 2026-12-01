@@ -31,9 +31,8 @@ export const CONFIG = {
     drag: 2.6,                   // 入力が無い時の減速係数
     pitchMin: -1.48,             // 見下ろし限界（-85°）
     pitchMax: 1.22,              // 見上げ限界（+70°）
-    yawSpeed: 2.1,               // キーボード旋回速度（rad/s）
-    pitchSpeed: 1.6,
-    mouseSensitivity: 0.0022,    // rad / pixel
+    yawSpeed: 2.2,               // スティック全倒し時の旋回速度（rad/s）
+    pitchSpeed: 1.7,
     altitudeMin: 2.2,
     altitudeMax: 240,
     boundarySoftness: 60,        // 端からこの距離で押し戻し開始
@@ -63,9 +62,12 @@ export const CONFIG = {
   // ───────────────────────── 目標 ─────────────────────────
   targets: {
     // 種類ごとの定義
-    RADAR:  { label: 'RADAR',  hp: 2, radius: 9,  score: 100, color: 0xff5d5d },
-    AA:     { label: 'AA GUN', hp: 3, radius: 9,  score: 250, color: 0xff3b3b },
-    SUPPLY: { label: 'SUPPLY', hp: 2, radius: 10, score: 150, color: 0xffb020 },
+    RADAR:  { label: 'RADAR',  hp: 2, radius: 9,  score: 100, color: 0xff5d5d, heat: 0.55 },
+    TRENCH: { label: 'TRENCH', hp: 2, radius: 13, score: 150, color: 0xff8a3d, heat: 0.80 },
+    HOUSE:  { label: 'HOUSE',  hp: 2, radius: 10, score: 120, color: 0xffc35d, heat: 0.45 },
+    TANK:   { label: 'TANK',   hp: 4, radius: 8,  score: 300, color: 0xff2f2f, heat: 0.95 },
+    AA:     { label: 'AA GUN', hp: 3, radius: 9,  score: 250, color: 0xff3b3b, heat: 0.75 },
+    SUPPLY: { label: 'SUPPLY', hp: 2, radius: 10, score: 150, color: 0xffb020, heat: 0.60 },
     // 対空砲 AI
     aa: {
       range: 160,
@@ -77,13 +79,22 @@ export const CONFIG = {
       maxBullets: 90,
       leadFactor: 0.85,
     },
+    // 戦車 AI（対空砲より弱いが硬い／射程が短い／旋回が遅い）
+    tank: {
+      range: 110,
+      fireInterval: 2.4,
+      bulletSpeed: 38,
+      bulletDamage: 6,
+      spread: 3.0,
+      turretTurnSpeed: 1.5,       // 対空砲の半分（設計書 §5.2）
+    },
     supplyHeal: 20,
   },
 
   // ───────────────────────── ゲーム進行 ─────────────────────────
   game: {
-    timeLimit: 150,
-    maxTargets: 8,
+    timeLimit: 180,
+    maxTargets: 10,
     respawnInvuln: 1.2,          // 被弾後の無敵時間
   },
 
@@ -110,6 +121,29 @@ export const CONFIG = {
       impact: 1.6,
       decay: 5.5,
     },
+  },
+
+  // ───────────────────────── タッチ操作（設計書 §3） ─────────────────────────
+  touch: {
+    deadZone: 0.08,              // スティック中央の遊び
+    response: 1.35,              // 応答曲線の指数（1 で線形）
+    stickRadius: 68,             // スティックの可動半径（CSS px）
+    lookSensitivity: 2.9,        // 右スティック全倒し時の視線速度（rad/s）
+    lookInvertY: false,
+    swapHanded: false,           // true で左右のスティックを入れ替え（左利き）
+    fireRepeat: true,            // 押しっぱなしで連射
+  },
+
+  // ───────────────────────── サーマル（設計書 §6.2） ─────────────────────────
+  thermal: {
+    resolutionScale: 0.6,        // THR パスの解像度（モバイル GPU 対策）
+    fadeSpeed: 4.0,              // モード切替のクロスフェード速度
+    tint: { r: 0.08, g: 0.24, b: 0.55 },   // 低温側（青紫）
+    hotLow: { r: 0.55, g: 0.10, b: 0.30 }, // 中間（マゼンタ）
+    hotHigh: { r: 1.0, g: 0.92, b: 0.78 }, // 高温（白）
+    groundHeat: 0.12,
+    buildingHeat: 0.16,
+    flicker: 0.06,               // 熱源の明滅量
   },
 
   // ───────────────────────── 配色（HUD と整合） ─────────────────────────

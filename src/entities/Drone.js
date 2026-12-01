@@ -152,7 +152,7 @@ export class Drone {
   // ───────────────────────── 更新 ─────────────────────────
   /**
    * @param {number} dt
-   * @param {import('../core/Input.js').Input} input
+   * @param {import('../core/TouchInput.js').TouchInput} input
    */
   update(dt, input) {
     const d = CONFIG.drone;
@@ -161,13 +161,13 @@ export class Drone {
       return;
     }
 
-    // ── 視線（マウス / 矢印キー）
-    const look = input.consumeLook();
-    this.yaw -= look.x * d.mouseSensitivity;
-    this.pitch -= look.y * d.mouseSensitivity;
-    const axes = input.lookAxes();
-    this.yaw -= axes.x * d.yawSpeed * dt;
-    this.pitch += axes.y * d.pitchSpeed * dt;
+    // ── 視線（右スティック / config 由来の感度）
+    // タッチ操作ではスティックの傾き量を「角速度」に変換する（設計書 §3）
+    const look = input.lookAxes();
+    const cfgTouch = CONFIG.touch;
+    const lookSpeed = cfgTouch.lookSensitivity;
+    this.yaw -= look.x * lookSpeed * dt;
+    this.pitch += (cfgTouch.lookInvertY ? -1 : 1) * look.y * lookSpeed * dt * 0.85;
     this.pitch = THREE.MathUtils.clamp(this.pitch, d.pitchMin, d.pitchMax);
 
     // ── 水平移動（視線基準）

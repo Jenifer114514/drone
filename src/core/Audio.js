@@ -205,6 +205,37 @@ export class Audio {
     o.stop(t + 0.22);
   }
 
+  /** カメラモード切替音（NOR ⇄ THR）。機械的な「カシャッ」 */
+  cameraSwitch(thermal) {
+    if (!this.ctx || this.muted) return;
+    const t = this.#now();
+
+    // ノイズのクリック
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = thermal ? 0.7 : 1.3;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(thermal ? 900 : 2200, t);
+    bp.Q.value = 2.4;
+    const g = this.ctx.createGain();
+    this.#env(g, t, 0.002, 0.22, 0.08);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.16);
+
+    // 立ち上がりのビープ（機器が切り替わる感じ）
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(thermal ? 420 : 880, t + 0.03);
+    o.frequency.exponentialRampToValueAtTime(thermal ? 620 : 1320, t + 0.14);
+    const og = this.ctx.createGain();
+    this.#env(og, t + 0.03, 0.004, 0.09, 0.12);
+    o.connect(og).connect(this.master);
+    o.start(t + 0.03);
+    o.stop(t + 0.22);
+  }
+
   setMuted(m) {
     this.muted = m;
     if (this.master) this.master.gain.value = m ? 0 : 0.32;

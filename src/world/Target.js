@@ -27,6 +27,8 @@ export class Target {
     this.radius = cfg.radius;
     this.score = cfg.score;
     this.color = cfg.color;
+    // サーマル用の熱色（熱い＝白っぽく、冷たい＝暗い赤紫）
+    this.heatColor = new THREE.Color(cfg.color).lerp(new THREE.Color(0xffffff), 0.45);
     this.alive = true;
     this.hitFlash = 0;
     this.fireTimer = Math.random() * CONFIG.targets.aa.fireInterval * 0.6;
@@ -47,6 +49,9 @@ export class Target {
     this.parts = [];
     if (type === 'RADAR') this.#buildRadar();
     else if (type === 'AA') this.#buildAA();
+    else if (type === 'TRENCH') this.#buildTrench();
+    else if (type === 'HOUSE') this.#buildHouse();
+    else if (type === 'TANK') this.#buildTank();
     else this.#buildSupply();
 
     // HP リング（破壊可能距離で光る。HUD と二重だが 3D 上で分かりやすい）
@@ -170,6 +175,240 @@ export class Target {
     this.muzzleOffset = new THREE.Vector3(0, 6.5, -3.2);
   }
 
+
+  /**
+   * 塹壕（TRENCH）
+   * 地面を掘り下げた線状の陣地。土嚢・丸太・中に伏せる歩兵（熱源）。
+   * 設計意図：上から見ると細く、斜めから見ると横に長い → 進入角度を考えさせる。
+   */
+  #buildTrench() {
+    const a = this.assets;
+    const soil = a.metal('trenchSoil', 0x2f2a22, { roughness: 0.98, metalness: 0.02 });
+    const sandbag = a.metal('sandbag', 0x5f5a45, { roughness: 0.95, metalness: 0.05 });
+    const timber = a.metal('timber', 0x3a2c1e, { roughness: 0.95, metalness: 0.05 });
+    const tarp = a.metal('tarp', 0x37402c, { roughness: 0.9, metalness: 0.1 });
+
+    // 掘り下げた溝：地面より低く、両側に土の壁
+    const dug = new THREE.Mesh(
+      a.geometry('trenchDug', () => new THREE.BoxGeometry(26, 1.6, 3.4)),
+      soil,
+    );
+    dug.position.y = -0.35;
+    this.object.add(dug);
+
+    // 土を盛った土手（左右の壁）
+    for (const sz of [-1, 1]) {
+      const berm = new THREE.Mesh(
+        a.geometry('trenchBerm', () => new THREE.BoxGeometry(26, 1.1, 2.2)),
+        soil,
+      );
+      berm.position.set(0, 0.35, sz * 2.7);
+      berm.scale.z = 1;
+      this.object.add(berm);
+    }
+
+    // 土嚢の壁（でこぼこさせて「手で積んだ」感じに）
+    const bagGeo = a.geometry('sandbagGeo', () => new THREE.CapsuleGeometry(0.42, 0.7, 4, 8));
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < 11; i++) {
+        const bag = new THREE.Mesh(bagGeo, sandbag);
+        bag.rotation.z = Math.PI / 2;
+        bag.rotation.y = (Math.random() - 0.5) * 0.2;
+        bag.position.set(-11 + i * 2.2 + (row % 2) * 1.1, 0.85 + row * 0.5, -3.6);
+        bag.scale.setScalar(0.9 + Math.random() * 0.25);
+        this.object.add(bag);
+      }
+    }
+
+    // 丸太の支柱
+    for (let i = 0; i < 5; i++) {
+      const post = new THREE.Mesh(
+        a.geometry('trenchPost', () => new THREE.CylinderGeometry(0.22, 0.26, 2.6, 6)),
+        timber,
+      );
+      post.position.set(-9 + i * 4.5, 1.0, 2.2);
+      post.rotation.z = (Math.random() - 0.5) * 0.14;
+      this.object.add(post);
+    }
+
+    // 覆い（タープ）：細長い天蓋 → 上から見ると細く映る
+    const cover = new THREE.Mesh(
+      a.geometry('trenchCover', () => new THREE.BoxGeometry(17, 0.14, 3.2)),
+      tarp,
+    );
+    cover.position.set(-2, 2.15, 1.6);
+    cover.rotation.x = -0.1;
+    this.object.add(cover);
+    this.parts.push(cover);
+
+    // 中の歩兵（熱源 0.8）。頭だけ出している
+    const helmetMat = a.metal('helmet', 0x3c4230, { roughness: 0.8, metalness: 0.2 });
+    const bodyMat = a.metal('soldier', 0x2f3626, { roughness: 0.9, metalness: 0.1 });
+    this.soldiers = [];
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.Group();
+      const head = new THREE.Mesh(a.geometry('soldierHead', () => new THREE.SphereGeometry(0.36, 10, 8)), helmetMat);
+      head.position.y = 0.5;
+      s.add(head);
+      const torso = new THREE.Mesh(a.geometry('soldierTorso', () => new THREE.BoxGeometry(0.62, 0.8, 0.42)), bodyMat);
+      torso.position.y = 0.05;
+      s.add(torso);
+      s.position.set(-7 + i * 6.5, 0.7, 0.4);
+      s.rotation.y = (Math.random() - 0.5) * 0.6;
+      this.object.add(s);
+      this.soldiers.push(s);
+    }
+
+    // 弾薬箱
+    for (let i = 0; i < 3; i++) {
+      const box = new THREE.Mesh(a.geometry('ammoBox', () => new THREE.BoxGeometry(1.3, 0.7, 0.8)), a.metal('ammoBoxMat', 0x4a4a2e, { roughness: 0.9 }));
+      box.position.set(-6 + i * 6, 0.35, -1.5);
+      box.rotation.y = Math.random() * 0.8;
+      this.object.add(box);
+    }
+  }
+
+  /**
+   * 民家（HOUSE）
+   * 切妻屋根の木造家屋。柔らかい目標で、破壊すると屋根が崩れる。
+   */
+  #buildHouse() {
+    const a = this.assets;
+    const wall = a.metal('houseWall', 0x4d4034, { roughness: 0.92, metalness: 0.05 });
+    const beam = a.metal('houseBeam', 0x2e241a, { roughness: 0.95, metalness: 0.05 });
+    const roof = a.metal('houseRoof', 0x53302a, { roughness: 0.88, metalness: 0.08 });
+    const windowMat = a.emissive('houseWindow', 0xffb460, 1.1);
+
+    // 本体
+    const body = new THREE.Mesh(a.geometry('houseBody', () => new THREE.BoxGeometry(11, 7, 8.5)), wall);
+    body.position.y = 3.5;
+    this.object.add(body);
+
+    // 切妻屋根（三角柱を 2 枚の板で）
+    const roofGeo = a.geometry('houseRoofGeo', () => new THREE.BoxGeometry(12.6, 0.4, 5.6));
+    this.roofParts = [];
+    for (const sz of [-1, 1]) {
+      const panel = new THREE.Mesh(roofGeo, roof);
+      panel.position.set(0, 7.6, sz * 2.25);
+      panel.rotation.x = sz * 0.62;
+      this.object.add(panel);
+      this.roofParts.push(panel);
+    }
+    // 棟
+    const ridge = new THREE.Mesh(a.geometry('houseRidge', () => new THREE.BoxGeometry(12.8, 0.5, 0.5)), beam);
+    ridge.position.set(0, 8.9, 0);
+    this.object.add(ridge);
+    this.roofParts.push(ridge);
+
+    // 柱と窓
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const post = new THREE.Mesh(a.geometry('housePost', () => new THREE.BoxGeometry(0.42, 7, 0.42)), beam);
+        post.position.set(sx * 5.4, 3.5, sz * 4.15);
+        this.object.add(post);
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      const win = new THREE.Mesh(a.geometry('houseWin', () => new THREE.BoxGeometry(1.8, 1.6, 0.16)), windowMat);
+      win.position.set(-3.4 + i * 3.4, 4.4, -4.3);
+      this.object.add(win);
+    }
+    // 煙突（熱源の手掛かり）
+    const chimney = new THREE.Mesh(a.geometry('houseChimney', () => new THREE.BoxGeometry(1.2, 3.4, 1.2)), wall);
+    chimney.position.set(3.6, 9.2, 1.2);
+    this.object.add(chimney);
+    this.chimney = chimney;
+
+    // 塀
+    for (const sz of [-1, 1]) {
+      const fence = new THREE.Mesh(a.geometry('houseFence', () => new THREE.BoxGeometry(15, 1.3, 0.22)), beam);
+      fence.position.set(0, 0.65, sz * 7.4);
+      this.object.add(fence);
+    }
+  }
+
+  /**
+   * 戦車（TANK）
+   * 車体＋履帯＋砲塔＋主砲。射程内なら緩慢に機体を追尾して機銃を撃つ。
+   * 設計意図：硬いが旋回が遅いので、側面に回り込めば一方的に撃てる（設計書 §5.2）。
+   */
+  #buildTank() {
+    const a = this.assets;
+    const armor = a.metal('tankArmor', 0x38412f, { roughness: 0.7, metalness: 0.55 });
+    const dark = a.metal('tankDark', 0x1d221a, { roughness: 0.85, metalness: 0.4 });
+    const track = a.metal('tankTrack', 0x14171a, { roughness: 0.95, metalness: 0.35 });
+
+    // 履帯（左右）
+    const trackGeo = a.geometry('tankTrackGeo', () => new THREE.BoxGeometry(11, 1.7, 1.9));
+    for (const sx of [-1, 1]) {
+      const t = new THREE.Mesh(trackGeo, track);
+      t.position.set(0, 0.85, sx * 2.7);
+      this.object.add(t);
+      // 転輪
+      for (let i = 0; i < 5; i++) {
+        const wheel = new THREE.Mesh(a.geometry('tankWheel', () => new THREE.CylinderGeometry(0.62, 0.62, 0.5, 10)), dark);
+        wheel.rotation.x = Math.PI / 2;
+        wheel.position.set(-4 + i * 2, 0.7, sx * 3.6);
+        this.object.add(wheel);
+      }
+    }
+
+    // 車体（傾斜装甲っぽく前面を斜めに）
+    const hull = new THREE.Mesh(a.geometry('tankHull', () => new THREE.BoxGeometry(10, 2.2, 4.6)), armor);
+    hull.position.y = 2.4;
+    this.object.add(hull);
+
+    const glacis = new THREE.Mesh(a.geometry('tankGlacis', () => new THREE.BoxGeometry(3.2, 2.4, 4.4)), armor);
+    glacis.position.set(-4.4, 2.2, 0);
+    glacis.rotation.z = 0.55;
+    this.object.add(glacis);
+
+    // 砲塔（旋回する）
+    const turret = new THREE.Group();
+    turret.position.y = 3.7;
+    const turretBody = new THREE.Mesh(a.geometry('tankTurret', () => new THREE.CylinderGeometry(2.5, 2.9, 1.9, 8)), armor);
+    turret.add(turretBody);
+    const mantlet = new THREE.Mesh(a.geometry('tankMantlet', () => new THREE.BoxGeometry(1.6, 1.2, 1.8)), dark);
+    mantlet.position.set(-1.6, 0.1, 0);
+    turret.add(mantlet);
+
+    const barrel = new THREE.Mesh(a.geometry('tankBarrel', () => new THREE.CylinderGeometry(0.24, 0.3, 7.4, 8)), dark);
+    barrel.rotation.z = Math.PI / 2;
+    barrel.position.set(-5.2, 0.15, 0);
+    turret.add(barrel);
+    // 砲口制退器
+    const muzzle = new THREE.Mesh(a.geometry('tankMuzzle', () => new THREE.CylinderGeometry(0.42, 0.42, 1.1, 8)), dark);
+    muzzle.rotation.z = Math.PI / 2;
+    muzzle.position.set(-8.4, 0.15, 0);
+    turret.add(muzzle);
+
+    // 機銃（機体を狙って撃つのはこちら）
+    const mg = new THREE.Mesh(a.geometry('tankMG', () => new THREE.CylinderGeometry(0.14, 0.14, 1.8, 6)), dark);
+    mg.rotation.z = Math.PI / 2;
+    mg.position.set(-1.2, 1.1, 0.6);
+    turret.add(mg);
+
+    // ハッチ・アンテナ・識別灯
+    const hatch = new THREE.Mesh(a.geometry('tankHatch', () => new THREE.CylinderGeometry(0.8, 0.8, 0.3, 10)), dark);
+    hatch.position.set(0.4, 1.0, 0);
+    turret.add(hatch);
+    const antenna = new THREE.Mesh(a.geometry('tankAntenna', () => new THREE.CylinderGeometry(0.05, 0.05, 3.4, 4)), dark);
+    antenna.position.set(1.8, 1.9, -1);
+    turret.add(antenna);
+
+    this.object.add(turret);
+    this.turret = turret;
+    this.muzzleOffset = new THREE.Vector3(-8.6, 4.0, 0);
+    // 戦車は yaw 方向が -X（主砲の向き）なので、追尾計算用に補正値を保持
+    this.turretYawOffset = Math.PI / 2;
+
+    // 排気（熱源 0.95 の手掛かり）
+    const exhaust = new THREE.Mesh(a.geometry('tankExhaust', () => new THREE.CylinderGeometry(0.5, 0.5, 0.6, 8)), dark);
+    exhaust.rotation.z = Math.PI / 2;
+    exhaust.position.set(4.9, 2.9, 1.2);
+    this.object.add(exhaust);
+  }
+
   #buildSupply() {
     const a = this.assets;
     const wall = a.metal('supplyWall', 0x3b3f3a, { roughness: 0.85, metalness: 0.3 });
@@ -247,8 +486,44 @@ export class Target {
       // 皿がゆっくり旋回＋上下
       this.dish.rotation.y += dt * 0.55;
       this.dish.rotation.x = Math.sin(performance.now() * 0.0007) * 0.14;
-    } else if (this.type === 'SUPPLY') {
-      // タンクが微妙に揺れる（生存確認）
+    } else if (this.type === 'TRENCH') {
+      // 歩兵が時々身をかがめる（生きている＝熱源として明滅する根拠）
+      const t = performance.now() * 0.001;
+      for (let i = 0; i < this.soldiers.length; i++) {
+        const s = this.soldiers[i];
+        s.position.y = 0.7 + Math.sin(t * 1.7 + i * 2.1) * 0.06;
+        s.rotation.y += Math.sin(t * 0.8 + i) * dt * 0.35;
+      }
+    } else if (this.type === 'HOUSE') {
+      // 煙突の煙（破壊前のみ）。熱源の手掛かり。
+      this.smokeTimer = (this.smokeTimer ?? 0) + dt;
+      if (this.smokeTimer > 0.5 && this.smokeOut) {
+        this.smokeTimer = 0;
+        this.smokeOut(this.position.clone().add(new THREE.Vector3(3.6, 10.5, 1.2)));
+      }
+    } else if (this.type === 'TANK') {
+      // 戦車：砲塔が緩慢に機体を追尾し、射程内で機銃を撃つ（設計書 §5.2）
+      const cfg = CONFIG.targets.tank;
+      if (droneAlive && dist < cfg.range * 1.7) {
+        // 主砲は -X 方向を向いているので、ヨーに補正をかける
+        const desired = Math.atan2(dronePos.x - this.position.x, dronePos.z - this.position.z) + this.turretYawOffset;
+        let diff = desired - this.turret.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        // 旋回は対空砲の半分の速さ → 側面に回り込めば撃たれない
+        this.turret.rotation.y += THREE.MathUtils.clamp(diff, -cfg.turretTurnSpeed * dt, cfg.turretTurnSpeed * dt);
+      }
+
+      if (!droneAlive || dist > cfg.range) return;
+
+      this.fireTimer -= dt;
+      if (this.fireTimer <= 0) {
+        this.fireTimer = cfg.fireInterval * (0.9 + Math.random() * 0.3);
+        this.turret.updateMatrixWorld(true);
+        const muzzle = this.muzzleOffset.clone().applyMatrix4(this.turret.matrixWorld);
+        fireCallback(muzzle, droneVel);
+        this.#muzzleFlash();
+      }
     } else if (this.type === 'AA') {
       // 射程内なら常に機体を向く
       const aa = CONFIG.targets.aa;
@@ -319,10 +594,28 @@ export class Target {
         o.userData.wreck = true;
       }
     });
+    // 種類ごとの崩れ方（「効いている」ことが見た目で分かるように）
+    if (this.type === 'HOUSE' && this.roofParts) {
+      // 屋根が落ちる
+      for (const p of this.roofParts) {
+        p.position.y -= 2.2;
+        p.rotation.x += (Math.random() - 0.5) * 0.5;
+      }
+    } else if (this.type === 'TANK') {
+      // 砲塔が吹き飛ぶ
+      this.turret.rotation.z = 0.5;
+      this.turret.position.y -= 0.8;
+      this.turret.rotation.x = 0.25;
+    } else if (this.type === 'TRENCH') {
+      // 土砂が崩れて埋まる
+      for (const s of this.soldiers ?? []) s.visible = false;
+      this.object.position.y = -1.2;
+    }
+
     // 少し傾けて崩す
     this.object.rotation.z = (Math.random() - 0.5) * 0.24;
     this.object.rotation.x = (Math.random() - 0.5) * 0.18;
-    this.object.position.y = -0.4;
+    this.object.position.y = (this.type === 'TRENCH' ? -1.2 : -0.4);
     this.hpRing.visible = false;
   }
 

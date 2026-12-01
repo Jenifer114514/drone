@@ -43,7 +43,20 @@ export class Hud {
     this.markers = new Map();
     this.announceTimer = 0;
     this.vignetteLevel = 0;
+    this.thermal = false;
     this._v = new THREE.Vector3();
+  }
+
+  /** THR（サーマル）中はマーカーを出さない（設計書 §6.2） */
+  setThermal(on) {
+    this.thermal = on;
+    this.markerLayer.style.opacity = on ? '0' : '1';
+    this.markerLayer.style.transition = 'opacity 0.25s ease';
+    this.crosshair.classList.toggle('thermal', on);
+  }
+
+  onResize() {
+    this.cache.delete('w');
   }
 
   show() {
@@ -205,10 +218,14 @@ export class Hud {
         }
       }
 
-      // 射程内なら赤（塗りつぶし）
+      // 射程内なら赤（塗りつぶし）。危険な目標（対空砲・戦車）は常に警告色。
       const inRange = dist < 210;
       if (el.classList.contains('in-range') !== inRange) {
         el.classList.toggle('in-range', inRange);
+      }
+      const hostile = t.type === 'AA' || t.type === 'TANK';
+      if (el.classList.contains('hostile') !== hostile) {
+        el.classList.toggle('hostile', hostile);
       }
     }
   }

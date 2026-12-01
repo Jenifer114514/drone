@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { Assets } from './Assets.js';
-import { Input } from './Input.js';
+import { TouchInput } from './TouchInput.js';
 import { Audio } from './Audio.js';
 import { World } from '../world/World.js';
 import { Target } from '../world/Target.js';
@@ -9,16 +9,19 @@ import { Drone } from '../entities/Drone.js';
 import { RocketPool, BulletPool } from '../entities/Rocket.js';
 import { Effects } from '../entities/Effects.js';
 import { CameraRig } from '../camera/CameraRig.js';
+import { ThermalPass } from '../camera/ThermalPass.js';
+import { PostFX } from '../camera/PostFX.js';
+import { TouchUI } from '../ui/TouchUI.js';
 import { Hud } from '../ui/Hud.js';
 import { Screens } from '../ui/Screens.js';
 
 /**
  * Game — 状態機械（design §2, §7）とメインループ。
  *
- *    title ──start──▶ playing ──全滅──▶ won
- *                       │  └──撃墜/時間切れ──▶ lost
- *                       └──Esc──▶ paused（ポインタロック解除）
- *    won / lost ──R──▶ playing
+ *    title ──tap──▶ playing ──全滅──▶ won
+ *                     │  └──撃墜/時間切れ──▶ lost
+ *                     └──❙❙──▶ paused（タップで再開）
+ *    won / lost ──RETRY──▶ playing
  *
  * すべてのサブシステムはこのクラスが所有し、明示的に update 順序を決める。
  * （Three.js の自動更新に頼らないことで、当たり判定と描画の順序を保証する）
@@ -35,11 +38,13 @@ export class Game {
       powerPreference: 'high-performance',
       stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    // モバイル向け：ピクセル比を 2 で上限（設計書 §8）
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // トーンマップと色空間は PostFX が管理する（2 パス合成のため）
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -59,15 +64,27 @@ export class Game {
     this.rockets = new RocketPool(this.scene, this.assets);
     this.bullets = new BulletPool(this.scene, this.assets);
     this.rig = new CameraRig(this.camera, this.world);
-    this.input = new Input(this.renderer.domElement);
+
+    // ── カメラ 2 種（NOR / THR）と合成
+    this.postfx = new PostFX(this.renderer);
+    this.thermal = new ThermalPass(this.renderer);
+    this.thermal.registerStatic(this.world);
+    this.postfx.applyRendererState(this.renderer);
+
+    // ── 入力（タッチ専用）
+    this.input = new TouchInput(container);
+    this.touchUI = new TouchUI(this.input);
     this.audio = new Audio();
     this.hud = new Hud();
     this.screens = new Screens();
+
+    this.#resizePost();
 
     /** @type {Target[]} */
     this.targets = [];
     this.score = 0;
     this.kills = 0;
+    this.thermalUses = 0;
     this.timeLeft = CONFIG.game.timeLimit;
     this.shotsFired = 0;
     this.shotsHit = 0;
@@ -94,11 +111,18 @@ export class Game {
     for (const t of this.targets) {
       this.scene.remove(t.object);
     }
+    // サーマル側の熱源も破棄（再スタートでリークしないように）
+    this.thermal.clearTargets();
     this.targets = this.world.targetSpawns.slice(0, CONFIG.game.maxTargets).map((s) => {
       const t = new Target(s.type, s.x, s.z, this.assets);
       this.scene.add(t.object);
+      // 民家の煙突から煙を出す（演出のフック）
+      if (t.type === 'HOUSE') t.smokeOut = (p) => this.effects.smokeEmber(p);
       return t;
     });
+
+    // サーマルパスに熱源として登録
+    for (const t of this.targets) this.thermal.registerTarget(t);
     this.totalTargets = this.targets.length;
   }
 
@@ -107,21 +131,32 @@ export class Game {
       if (this.state !== 'playing') return;
       const next = !this.rig.isFpv;
       this.rig.setMode(next);
+      this.touchUI.setViewMode(next);
       this.audio.hit();
       this.hud.announce(next ? 'FPV CAMERA' : 'CHASE CAMERA', '', 0.9);
+    });
+
+    this.input.on('toggleCamera', () => {
+      if (this.state !== 'playing') return;
+      const next = !this.postfx.isThermal;
+      this.postfx.setThermal(next);
+      this.touchUI.setCameraMode(next);
+      this.thermal.enabled = next;
+      if (next) this.thermalUses++;
+      // THR 中は目標マーカーを出さない（設計書 §6.2）
+      this.hud.setThermal(next);
+      this.audio.cameraSwitch(next);
+      this.hud.announce(next ? 'THERMAL IMAGING  ON' : 'COLOR IMAGING  ON', '', 1.1);
+    });
+
+    this.input.on('pause', () => {
+      if (this.state === 'playing') this.pause();
+      else if (this.state === 'paused') this.resume();
     });
 
     this.input.on('restart', () => {
       if (this.state === 'won' || this.state === 'lost') this.restart();
       else if (this.state === 'title') this.start();
-    });
-
-    this.input.on('unlock', () => {
-      if (this.state === 'playing') {
-        this.state = 'paused';
-        this.screens.showPaused(true);
-        this.input.enabled = false;
-      }
     });
 
     this.input.on('fire', () => {
@@ -131,9 +166,22 @@ export class Game {
 
     this.screens.startBtn.addEventListener('click', () => this.start());
     this.screens.retryBtn.addEventListener('click', () => this.restart());
-
-    // ポーズ画面クリックで再開
     this.screens.paused.addEventListener('click', () => this.resume());
+  }
+
+  pause() {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.screens.showPaused(true);
+    this.input.enabled = false;
+    this.input.reset();
+  }
+
+  #resizePost() {
+    const w = Math.floor(window.innerWidth * this.pixelRatio);
+    const h = Math.floor(window.innerHeight * this.pixelRatio);
+    this.postfx.resize(w, h);
+    this.thermal.resize(w, h);
   }
 
   #onResize = () => {
@@ -142,45 +190,48 @@ export class Game {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.#resizePost();
+    // 縦横比が変わったらレイアウトも追従
+    this.hud.onResize?.();
+    this.portraitHint = h > w;
+    this.touchUI.root.classList.toggle('portrait', this.portraitHint);
   };
 
   // ───────────────────────── 状態遷移 ─────────────────────────
-  async start() {
+  start() {
+    // AudioContext はユーザー操作（タップ）の起点で生成する（モバイルの自動再生ポリシー）
     this.audio.init();
     this.#resetRun();
     this.screens.hideAll();
     this.hud.show();
+    this.touchUI.show();
     this.hud.announce('MISSION START', 'good', 2.0);
     this.state = 'playing';
     this.input.enabled = true;
-    await this.input.requestLock();
-    if (!this.input.locked) {
-      // ポインタロックが取れない環境（iframe 等）でもキーボードで遊べるようにする
-      this.hud.announce('CLICK TO ENABLE MOUSE LOOK', '', 3);
-    }
   }
 
   resume() {
     this.screens.showPaused(false);
     this.state = 'playing';
     this.input.enabled = true;
-    this.input.requestLock();
+    this.input.reset();
   }
 
   restart() {
     this.#resetRun();
     this.screens.hideAll();
     this.hud.show();
+    this.touchUI.show();
     this.state = 'playing';
     this.input.enabled = true;
     this.audio.init();
     this.hud.announce('REDEPLOYED', 'good', 1.6);
-    this.input.requestLock();
   }
 
   #resetRun() {
     this.score = 0;
     this.kills = 0;
+    this.thermalUses = 0;
     this.timeLeft = CONFIG.game.timeLimit;
     this.shotsFired = 0;
     this.shotsHit = 0;
@@ -193,6 +244,11 @@ export class Game {
     this.bullets.reset();
     this.effects.reset();
     this.rig.reset();
+    this.postfx.reset();
+    this.thermal.enabled = false;
+    this.touchUI.setCameraMode(false);
+    this.touchUI.setViewMode(false);
+    this.hud.setThermal(false);
     this.hud.reset(this.targets);
 
     // 初期位置と向き：都市中心方向を向いてスポーン
@@ -203,8 +259,8 @@ export class Game {
   #win() {
     this.state = 'won';
     this.input.enabled = false;
+    this.touchUI.hide();
     this.hud.hide();
-    document.exitPointerLock?.();
     this.audio.destroyed();
     this.screens.showResult(this.#result(), true);
   }
@@ -212,8 +268,8 @@ export class Game {
   #lose() {
     this.state = 'lost';
     this.input.enabled = false;
+    this.touchUI.hide();
     this.hud.hide();
-    document.exitPointerLock?.();
     this.screens.showResult(this.#result(), false);
   }
 
@@ -225,6 +281,7 @@ export class Game {
       total: this.totalTargets,
       timeUsed: used,
       accuracy: this.shotsFired > 0 ? (this.shotsHit / this.shotsFired) * 100 : 0,
+      thermalUses: this.thermalUses,
     };
   }
 
@@ -248,7 +305,11 @@ export class Game {
       this.rig.update(dt, this.drone);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    // サーマル熱源の明滅（見た目のために常に進める）
+    this.thermal.update(performance.now() * 0.001);
+
+    // NOR / THR のマルチパス合成
+    this.postfx.render(dt, this.scene, this.camera, this.thermal);
   };
 
   #updateTitle(dt) {
@@ -391,13 +452,23 @@ export class Game {
 
   #onTargetDestroyed(t) {
     const p = new THREE.Vector3(t.position.x, 3, t.position.z);
-    this.effects.bigExplosion(p, t.type === 'SUPPLY' ? 2.8 : 2.2);
-    this.audio.explosion(1.6);
-    this.rig.addShake(t.type === 'SUPPLY' ? 1.5 : 1.1);
+    // 目標の「重さ」で爆発の規模を変える（手応えの差別化）
+    const scale =
+      t.type === 'SUPPLY' ? 2.8 :
+      t.type === 'TANK' ? 2.6 :
+      t.type === 'HOUSE' ? 2.1 :
+      t.type === 'TRENCH' ? 1.5 : 2.2;
+
+    this.effects.bigExplosion(p, scale);
+    this.audio.explosion(Math.min(2, scale * 0.7));
+    this.rig.addShake(scale * 0.55);
     this.hitStop = 0.09;
 
+    if (t.type === 'TANK' || t.type === 'AA') this.hitStop = 0.14;
     this.score += t.score;
     this.kills++;
+    // サーマルでは残骸が冷えて見えるように
+    this.thermal.coolDown(t.object);
 
     if (t.type === 'SUPPLY') {
       this.drone.heal(CONFIG.targets.supplyHeal);
@@ -428,6 +499,7 @@ export class Game {
     if (!applied) return;
     this.audio.damage();
     this.hud.flashDamage(amount);
+    this.postfx.damage(amount);
     this.rig.addShake(0.9);
     if (!this.drone.alive) {
       this.effects.explosion(this.drone.position.clone(), 2.4);

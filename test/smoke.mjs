@@ -36,7 +36,10 @@ function makeEl(id = '') {
     appendChild(c) { el.children.push(c); return c; },
     remove() {},
     querySelector() { return makeEl(); },
+    closest() { return null; },
     addEventListener() {},
+    setPointerCapture() {},
+    offsetWidth: 120,
   };
   return el;
 }
@@ -63,6 +66,8 @@ const { Drone } = await import('../src/entities/Drone.js');
 const { RocketPool, BulletPool } = await import('../src/entities/Rocket.js');
 const { Effects } = await import('../src/entities/Effects.js');
 const { CameraRig } = await import('../src/camera/CameraRig.js');
+const { TouchInput } = await import('../src/core/TouchInput.js');
+const { ThermalPass } = await import('../src/camera/ThermalPass.js');
 const { Hud } = await import('../src/ui/Hud.js');
 const { Screens } = await import('../src/ui/Screens.js');
 
@@ -244,30 +249,41 @@ ok(rockets.items.some((r) => r.active), 'プールが再利用される');
 
 // ═══════════════════════════════════════════════════════════
 console.log('\n[6] 敵弾（予測射撃）');
-const bullets = new BulletPool(scene, assets);
-const shooterPos = new THREE.Vector3(0, 6, 0);
-const movingDrone = new THREE.Vector3(100, 50, 0);
-const droneVel = new THREE.Vector3(0, 0, 0);
-bullets.fire(shooterPos, movingDrone, droneVel);
-ok(bullets.active.length === 1, '弾が 1 発生成');
+{
+  const bullets = new BulletPool(scene, assets);
+  const shooterPos = new THREE.Vector3(0, 6, 0);
+  const movingDrone = new THREE.Vector3(100, 50, 0);
+  const droneVel = new THREE.Vector3(0, 0, 0);
+  bullets.fire(shooterPos, movingDrone, droneVel);
+  ok(bullets.active.length === 1, '弾が 1 発生成');
 
-let bulletHit = false;
-for (let i = 0; i < 300 && !bulletHit; i++) {
-  bulletHit = bullets.update(1 / 60, movingDrone, CONFIG.drone.radius, fx);
-}
-ok(bulletHit, '静止目標には予測射撃が命中する');
+  // 設計上、対空砲には誤差（spread）があるため 1 発では必中しない。
+  // 「当たることもあるが、必中ではない」ことを統計的に確認する。
+  let hits = 0;
+  const SHOTS = 40;
+  for (let sN = 0; sN < SHOTS; sN++) {
+    bullets.reset();
+    bullets.fire(shooterPos, movingDrone, droneVel);
+    let h = false;
+    for (let i = 0; i < 300 && !h; i++) h = bullets.update(1 / 60, movingDrone, CONFIG.drone.radius, fx);
+    if (h) hits++;
+  }
+  ok(hits > 0, '静止目標にも命中しうる', `${hits}/${SHOTS}`);
+  ok(hits < SHOTS, '誤差があるため必中ではない（回避の余地）', `${hits}/${SHOTS}`);
+  ok(hits / SHOTS > 0.5, 'それでも十分な命中率がある（脅威として機能する）', `${((hits / SHOTS) * 100).toFixed(0)}%`);
 
-// 動き続ける目標には当たりにくい（設計意図の確認）
-bullets.reset();
-const missPos = new THREE.Vector3(100, 50, 0);
-bullets.fire(shooterPos, missPos, new THREE.Vector3(0, 0, 0));
-const leadPos = missPos.clone();
-let evadeHits = 0;
-for (let i = 0; i < 300; i++) {
-  leadPos.x += 45 / 60; // 高機動で回避
-  if (bullets.update(1 / 60, leadPos, CONFIG.drone.radius, fx)) evadeHits++;
+  // 動き続ける目標には当たりにくい（設計意図の確認）
+  bullets.reset();
+  const missPos = new THREE.Vector3(100, 50, 0);
+  bullets.fire(shooterPos, missPos, new THREE.Vector3(0, 0, 0));
+  const leadPos = missPos.clone();
+  let evadeHits = 0;
+  for (let i = 0; i < 300; i++) {
+    leadPos.x += 45 / 60; // 高機動で回避
+    if (bullets.update(1 / 60, leadPos, CONFIG.drone.radius, fx)) evadeHits++;
+  }
+  ok(evadeHits === 0, '機動すれば回避できる（予測射撃の前提）', `hits=${evadeHits}`);
 }
-ok(evadeHits === 0, '機動すれば回避できる（予測射撃の前提）', `hits=${evadeHits}`);
 
 // ═══════════════════════════════════════════════════════════
 console.log('\n[7] カメラリグ（三人称 ⇄ FPV ブレンド）');
@@ -401,6 +417,222 @@ console.log('\n[9] 統合：ゲームループを 10 秒ぶん回す（NaN / 例
   ok(finite(d.position.x, d.position.y, d.position.z), '統合後の機体座標が有限値');
   ok(d.position.y >= CONFIG.drone.altitudeMin - 0.01, '統合後も高度が有効範囲');
   ok(destroyed >= 0, '目標破壊処理が走る', `destroyed=${destroyed}`);
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[10] 追加した目標（塹壕・民家・戦車）');
+{
+  const types = ['TRENCH', 'HOUSE', 'TANK'];
+  for (const type of types) {
+    const t = new Target(type, 0, 0, assets);
+    ok(t.label === CONFIG.targets[type].label, `${type}: ラベルが config と一致`);
+    ok(t.maxHp === CONFIG.targets[type].hp, `${type}: HP が config と一致`);
+    ok(t.object.children.length > 2, `${type}: モデルが組み立てられている`, `children=${t.object.children.length}`);
+    ok(t.heatColor.isColor, `${type}: 熱色を持つ（サーマル用）`);
+    ok(typeof CONFIG.targets[type].heat === 'number', `${type}: 熱レベルが定義されている`);
+
+    // 破壊できること
+    let destroyed = false;
+    for (let i = 0; i < 10; i++) {
+      if (t.damage(1) === 'destroyed') { destroyed = true; break; }
+    }
+    ok(destroyed, `${type}: 破壊できる`);
+  }
+
+  // 塹壕は低く横に長い（＝斜めから撃つ必要がある設計意図）
+  const trench = new Target('TRENCH', 0, 0, assets);
+  ok(trench.soldiers.length > 0, '塹壕に歩兵（熱源）がいる');
+  ok(CONFIG.targets.TRENCH.heat > CONFIG.targets.HOUSE.heat, '塹壕は民家より熱い（歩兵がいる）');
+
+  // 戦車は対空砲より射程が短く、旋回が遅く、硬い
+  ok(CONFIG.targets.tank.range < CONFIG.targets.aa.range, '戦車の射程は対空砲より短い');
+  ok(CONFIG.targets.tank.turretTurnSpeed < 5, '戦車の砲塔は旋回が遅い');
+  ok(CONFIG.targets.TANK.hp > CONFIG.targets.AA.hp, '戦車は対空砲より硬い');
+
+  // 戦車 AI が射程内で発砲する
+  const tank = new Target('TANK', 0, 0, assets);
+  let tankFired = 0;
+  const near = new THREE.Vector3(40, 30, 0);
+  for (let i = 0; i < 60 * 8; i++) {
+    tank.update(1 / 60, near, new THREE.Vector3(), true, () => tankFired++);
+  }
+  ok(tankFired > 0, '戦車が射程内で機銃を撃つ', `shots=${tankFired}`);
+
+  // 射程外では撃たない
+  const before2 = tankFired;
+  tank.update(1 / 60, new THREE.Vector3(2000, 30, 0), new THREE.Vector3(), true, () => tankFired++);
+  ok(tankFired === before2, '戦車は射程外では撃たない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[11] タッチ入力（仮想スティック／マルチタッチ）');
+{
+  // window.innerWidth を使うので既にスタブ済み
+  const surface = makeEl('surf');
+  surface.classList = {
+    _s: new Set(),
+    add(...c) { c.forEach((x) => this._s.add(x)); },
+    remove(...c) { c.forEach((x) => this._s.delete(x)); },
+    toggle(c, on) { on ? this._s.add(c) : this._s.delete(c); },
+    contains(c) { return this._s.has(c); },
+  };
+  const ti = new TouchInput(surface);
+  ti.enabled = true;
+
+  const pd = (id, x, y) => ({ pointerId: id, clientX: x, clientY: y, target: { closest: () => null }, preventDefault() {} });
+  const pm = (id, x, y) => pd(id, x, y);
+
+  // 左半分（x=100）で移動スティック、右半分（x=1100）で視線スティック
+  ti._onDown(pd(1, 100, 500));
+  ti._onDown(pd(2, 1100, 500));
+  ok(ti.move.active && ti.move.id === 1, '左半分のタッチが移動スティックを掴む');
+  ok(ti.look.active && ti.look.id === 2, '右半分のタッチが視線スティックを掴む（同時に 2 本）');
+
+  // 上方向へ倒す → 前進
+  ti._onMove(pm(1, 100, 420));
+  const axes = ti.moveAxes();
+  ok(axes.forward > 0.2, '上に倒すと前進（forward > 0）', `forward=${axes.forward.toFixed(2)}`);
+  ok(Math.abs(axes.strafe) < 0.01, '真上なら横移動は 0');
+
+  // 右へ倒す → 右移動
+  ti._onMove(pm(1, 180, 500));
+  ok(ti.moveAxes().strafe > 0.2, '右に倒すと右移動');
+
+  // 視線（右スティックを右へ）
+  ti._onMove(pm(2, 1180, 500));
+  const la = ti.lookAxes();
+  ok(la.x > 0.2, '右スティックで視線が右へ');
+
+  // 上へ倒すと見上げる（y は上がプラス）
+  ti._onMove(pm(2, 1100, 420));
+  ok(ti.lookAxes().y > 0.2, '右スティックを上に倒すと見上げる');
+
+  // デッドゾーン：中央付近は 0
+  ti._onMove(pm(1, 103, 503));
+  ok(ti.move.x === 0 && ti.move.y === 0, 'デッドゾーン内は無効');
+
+  // 全開でブースト
+  ti._onMove(pm(1, 100, 380));
+  ok(ti.boost === true, 'スティック全開でブースト');
+
+  // 指を離すと停止
+  ti._onUp(pd(1, 100, 500));
+  ok(ti.move.x === 0 && ti.move.y === 0 && !ti.move.active, '離すと移動が止まる');
+  ok(ti.boost === false, '離すとブースト解除');
+  ok(ti.look.active, 'もう片方のスティックは維持される（マルチタッチ）');
+
+  ti._onUp(pd(2, 1100, 500));
+  ok(!ti.look.active, '2 本目も離すと停止');
+
+  // 出力は -1..1 に収まる
+  ti._onDown(pd(3, 100, 500));
+  ti._onMove(pm(3, 100 + 5000, 500 - 5000));
+  ok(Math.abs(ti.move.x) <= 1 && Math.abs(ti.move.y) <= 1, 'スティック出力が ±1 にクランプ');
+
+  // ボタン領域のタッチはスティックに取られない
+  ti.reset();
+  const onButton = { pointerId: 9, clientX: 100, clientY: 500, target: { closest: () => ({}) }, preventDefault() {} };
+  ti._onDown(onButton);
+  ok(!ti.move.active, 'ボタン上のタッチはスティック操作にならない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[12] サーマル（THR）熱マスク');
+{
+  const scene2 = new THREE.Scene();
+  const assets2 = new Assets();
+  const world2 = new World(scene2, assets2);
+
+  // レンダラのスタブ（ヘッドレスでは WebGL が無いので呼び出しだけ検証）
+  const stubRenderer = {
+    targets: [],
+    setRenderTarget(t) { this.current = t; },
+    getRenderTarget() { return null; },
+    setClearColor() {},
+    getClearColor(c) { return c; },
+    getClearAlpha() { return 1; },
+    clear() {},
+    render(s) { this.lastScene = s; },
+    autoClear: true,
+  };
+
+  const thermal = new ThermalPass(stubRenderer);
+  thermal.resize(800, 600);
+  ok(thermal.target.width === 480 && thermal.target.height === 360, 'THR パスは 0.6 倍解像度', `${thermal.target.width}x${thermal.target.height}`);
+
+  thermal.registerStatic(world2);
+  ok(thermal.coldScene.children.length >= 2, '建物と地面が熱マスクに登録される', `n=${thermal.coldScene.children.length}`);
+
+  const t1 = new Target('TANK', 0, 0, assets2);
+  const entries = thermal.registerTarget(t1);
+  ok(entries.length > 0, '戦車のメッシュが熱源として登録される', `meshes=${entries.length}`);
+  ok(entries.length === 1, '熱源は目標ごとに 1 メッシュへ結合（1 ドローコール）', `meshes=${entries.length}`);
+  ok(entries[0].geometry.attributes.position.count > 100, '結合ジオメトリが実際の形状を持つ',
+    `verts=${entries[0].geometry.attributes.position.count}`);
+  ok(entries.every((e) => e.material.depthTest === false), '熱源は深度テスト無効（建物越しに見える／設計書 §6.2）');
+  ok(entries.every((e) => e.material.transparent && e.material.blending === THREE.AdditiveBlending), '熱源は加算合成で描かれる');
+
+  // 熱レベルが config と一致
+  ok(Math.abs(entries[0].heat - CONFIG.targets.TANK.heat) < 1e-6, '熱レベルが config から来る');
+
+  // 明滅しても範囲内
+  thermal.update(1.234);
+  const heats = entries.map((e) => e.material.uniforms.uHeat.value);
+  ok(heats.every((h) => h >= 0 && h <= 1.2), '明滅後も熱レベルが有効範囲', `max=${Math.max(...heats).toFixed(2)}`);
+
+  // リスタート時のクリーンアップ（メモリリーク防止）
+  thermal.clearTargets();
+  ok(thermal.heatObjects.size === 0, 'clearTargets で熱源が破棄される');
+  ok(!thermal.coldScene.children.includes(entries[0].mesh), '破棄したメッシュがシーンから外れる');
+  const entries2 = thermal.registerTarget(t1);
+  ok(entries2.length === 1, '再登録できる（リスタート後）');
+  ok(thermal.coldScene.children.includes(entries2[0].mesh), '再登録したメッシュがシーンに入る');
+
+
+  // 破壊された目標は冷える
+  thermal.coolDown(t1.object);
+  thermal.update(2.5);
+  const cooled = entries2[0].material.uniforms.uHeat.value;
+  ok(cooled < 0.2, '破壊された目標は冷える（残骸）', `heat=${cooled.toFixed(3)}`);
+
+  // render が例外なく通る（カメラ行列の複製を検証）
+  const cam = new THREE.PerspectiveCamera(62, 4 / 3, 0.35, 2600);
+  cam.position.set(0, 50, 100);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  cam.updateProjectionMatrix();
+  const tex = thermal.render(cam);
+  ok(tex === thermal.target.texture, 'render が熱マスクのテクスチャを返す');
+  ok(Math.abs(thermal.tempCamera.projectionMatrix.elements[0] - cam.projectionMatrix.elements[0]) < 1e-6,
+    '熱パス用カメラに投影行列が複製される');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[13] 構成：スマートフォン専用であること');
+{
+  const fs = await import('node:fs');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  ok(/viewport-fit=cover/.test(html), 'セーフエリア対応の viewport 指定');
+  ok(/user-scalable=no/.test(html), 'ピンチズームを無効化');
+  ok(/id="stickMove"/.test(html) && /id="stickLook"/.test(html), '左右スティックの DOM がある');
+  ok(/id="btnFire"/.test(html), '発射ボタンがある');
+  ok(/id="btnCam"/.test(html), 'カメラ切替ボタンがある');
+  ok(/id="btnView"/.test(html), '視点切替ボタンがある');
+  ok(!/CLICK TO DEPLOY/.test(html), 'PC 向けの「クリックで開始」が残っていない');
+
+  const game = fs.readFileSync(new URL('../src/core/Game.js', import.meta.url), 'utf8');
+  ok(!/pointerLock|PointerLock/.test(game), 'ポインタロック（PC 専用）依存が残っていない');
+  ok(/TouchInput/.test(game), 'タッチ入力を使用している');
+  ok(/PostFX|ThermalPass/.test(game), 'NOR/THR の 2 パス合成を使用している');
+
+  const css = fs.readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  ok(/touch-action:\s*none/.test(css), 'スクロール抑止（touch-action: none）');
+  ok(/safe-area-inset/.test(css), 'セーフエリアを考慮している');
+  ok(/orientation: portrait/.test(css), '縦画面のレイアウトを持つ');
+  ok(/orientation: landscape|@media \(max-height: 430px\)/.test(css), '横画面のレイアウトを持つ');
+
+  const cfg = fs.readFileSync(new URL('../src/config.js', import.meta.url), 'utf8');
+  ok(/swapHanded/.test(cfg), '左右反転（左利き）設定がある');
 }
 
 // ═══════════════════════════════════════════════════════════
