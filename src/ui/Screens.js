@@ -8,11 +8,15 @@ import { fmtTime } from './Hud.js';
 export class Screens {
   constructor() {
     this.title = document.getElementById('title');
+    this.mapList = document.getElementById('mapList');
+    this.selectedMap = 0;
+    this.onMapPick = null;
     this.result = document.getElementById('result');
     this.paused = document.getElementById('paused');
 
     this.startBtn = document.getElementById('startBtn');
     this.retryBtn = document.getElementById('retryBtn');
+    this.changeMapBtn = document.getElementById('changeMapBtn');
 
     this.eyebrow = document.getElementById('resultEyebrow');
     this.rTitle = document.getElementById('resultTitle');
@@ -21,12 +25,67 @@ export class Screens {
     this.rTime = document.getElementById('rsTime');
     this.rAcc = document.getElementById('rsAcc');
     this.rThr = document.getElementById('rsThr');
+    this.rMap = document.getElementById('rsMap');
   }
 
-  showTitle() {
+  /**
+   * タイトルを表示し、マップ選択カードを描画する（設計書 §12.4）。
+   * @param {number} selected 現在のマップ番号
+   * @param {Array} maps マップ定義
+   */
+  showTitle(selected = 0, maps = []) {
     this.title.classList.remove('hidden');
     this.result.classList.add('hidden');
     this.paused.classList.add('hidden');
+    if (maps.length) this.renderMapList(maps, selected);
+  }
+
+  /**
+   * マップ選択カードを生成する。
+   * カードはタップで選択 → もう一度タップ（または DEPLOY）で開始。
+   * @param {Array} maps
+   * @param {number} selected
+   */
+  renderMapList(maps, selected) {
+    if (!this.mapList) return;
+    this.mapList.innerHTML = '';
+    this.selectedMap = selected;
+
+    maps.forEach((m, i) => {
+      const card = document.createElement('button');
+      card.className = 'mapcard' + (i === selected ? ' selected' : '');
+      card.dataset.index = String(i);
+      card.innerHTML = `
+        <span class="mc-thumb" data-map="${m.id}"></span>
+        <span class="mc-body">
+          <span class="mc-name">${m.name}</span>
+          <span class="mc-jp">${m.jp}</span>
+          <span class="mc-feature">${m.feature}</span>
+        </span>
+        <span class="mc-meta">
+          <span class="mc-diff">${'★'.repeat(m.difficulty)}${'☆'.repeat(3 - m.difficulty)}</span>
+          <span class="mc-targets">${m.targets.length} TGT</span>
+        </span>`;
+      card.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.selectMap(i);
+      });
+      this.mapList.appendChild(card);
+    });
+  }
+
+  /** カードの選択状態を更新する */
+  selectMap(i) {
+    this.selectedMap = i;
+    for (const el of this.mapList.querySelectorAll('.mapcard')) {
+      el.classList.toggle('selected', Number(el.dataset.index) === i);
+    }
+    this.onMapPick?.(i);
+  }
+
+  /** 選択中のマップ番号 */
+  get mapIndex() {
+    return this.selectedMap;
   }
 
   hideAll() {
@@ -56,5 +115,6 @@ export class Screens {
     this.rTime.textContent = fmtTime(r.timeUsed);
     this.rAcc.textContent = `${r.accuracy.toFixed(0)}%`;
     if (this.rThr) this.rThr.textContent = String(r.thermalUses ?? 0);
+    if (this.rMap) this.rMap.textContent = r.mapName ?? '—';
   }
 }

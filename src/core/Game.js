@@ -4,6 +4,7 @@ import { Assets } from './Assets.js';
 import { TouchInput } from './TouchInput.js';
 import { Audio } from './Audio.js';
 import { World } from '../world/World.js';
+import { MAPS } from '../world/Maps.js';
 import { Target } from '../world/Target.js';
 import { Drone } from '../entities/Drone.js';
 import { RocketPool, BulletPool } from '../entities/Rocket.js';
@@ -95,25 +96,64 @@ export class Game {
     this.clock = new THREE.Clock();
     this.raf = 0;
 
+    this.mapIndex = 0;
+
     this.#wireEvents();
     this.#buildTargets();
 
     // タイトル画面の背景として街を回しておく（被写体があると世界観が伝わる）
     this.titleSpin = 0;
-    this.screens.showTitle();
+    this.screens.showTitle(0, MAPS);
+    this.screens.onMapPick = (i) => this.previewMap(i);
 
     window.addEventListener('resize', this.#onResize);
     this.#loop();
   }
 
   // ───────────────────────── セットアップ ─────────────────────────
+
+  /**
+   * マップを切り替える（設計書 §12.3）。
+   * 世界を作り直し、熱マスク・目標・ドローン位置をすべて再構築する。
+   * @param {number|string} idOrIndex
+   */
+  loadMap(idOrIndex) {
+    this.world.load(idOrIndex);
+    this.mapIndex = this.world.mapIndex;
+
+    // サーマルの静的な熱マスクを新しい地形で作り直す
+    this.thermal.clearStatic();
+    this.thermal.registerStatic(this.world);
+
+    // 目標を作り直す
+    this.#buildTargets();
+
+    // スポーン位置をマップに合わせて調整（森は木に埋もれないよう高めに）
+    const spawn = CONFIG.drone.spawn;
+    this.drone.position.set(spawn.x, this.world.map.id === 'forest' ? 96 : spawn.y, spawn.z);
+    this.drone.velocity.set(0, 0, 0);
+    this.drone.yaw = Math.atan2(spawn.x, spawn.z);
+    this.drone.updateForward();
+    this.rig.reset();
+    this.rig.update(1 / 60, this.drone);
+
+    return this.world.map;
+  }
+
+  /** 現在のマップ定義 */
+  get map() {
+    return this.world.map;
+  }
+
   #buildTargets() {
     for (const t of this.targets) {
       this.scene.remove(t.object);
     }
     // サーマル側の熱源も破棄（再スタートでリークしないように）
     this.thermal.clearTargets();
-    this.targets = this.world.targetSpawns.slice(0, CONFIG.game.maxTargets).map((s) => {
+    // マップごとの目標をすべて使う（config の上限は安全弁として残す）
+    const spawns = this.world.targetSpawns.slice(0, Math.max(CONFIG.game.maxTargets, this.world.targetSpawns.length));
+    this.targets = spawns.map((s) => {
       const t = new Target(s.type, s.x, s.z, this.assets);
       this.scene.add(t.object);
       // 民家の煙突から煙を出す（演出のフック）
@@ -164,9 +204,31 @@ export class Game {
       this.fireRequested = true;
     });
 
-    this.screens.startBtn.addEventListener('click', () => this.start());
+    // ── タイトル：マップ選択 → そのマップで開始
+    this.screens.startBtn.addEventListener('click', () => this.start(this.screens.mapIndex));
     this.screens.retryBtn.addEventListener('click', () => this.restart());
-    this.screens.paused.addEventListener('click', () => this.resume());
+    this.screens.changeMapBtn?.addEventListener('click', () => this.toTitle());
+    document.getElementById('pauseMapBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toTitle();
+    });
+
+    // ポーズ画面の「MAP」ボタン以外のタップで再開
+    this.screens.paused.addEventListener('click', (e) => {
+      if (e.target.closest?.('#pauseMapBtn')) return; // ボタンは別処理
+      this.resume();
+    });
+  }
+
+  /** マップ選択（タイトル）へ戻る */
+  toTitle() {
+    this.state = 'title';
+    this.input.enabled = false;
+    this.input.reset();
+    this.touchUI.hide();
+    this.hud.hide();
+    this.screens.showTitle(this.world.mapIndex, MAPS);
+    this.drone.reset();
   }
 
   pause() {
@@ -198,14 +260,19 @@ export class Game {
   };
 
   // ───────────────────────── 状態遷移 ─────────────────────────
-  start() {
+  /**
+   * ミッション開始。
+   * @param {number|string} [mapIdOrIndex] マップ指定（省略時は現在のマップ）
+   */
+  start(mapIdOrIndex) {
     // AudioContext はユーザー操作（タップ）の起点で生成する（モバイルの自動再生ポリシー）
     this.audio.init();
+    if (mapIdOrIndex !== undefined) this.loadMap(mapIdOrIndex);
     this.#resetRun();
     this.screens.hideAll();
     this.hud.show();
     this.touchUI.show();
-    this.hud.announce('MISSION START', 'good', 2.0);
+    this.hud.announce(`${this.world.map.name}  ·  ${this.world.map.jp}`, 'good', 2.4);
     this.state = 'playing';
     this.input.enabled = true;
   }
@@ -225,7 +292,7 @@ export class Game {
     this.state = 'playing';
     this.input.enabled = true;
     this.audio.init();
-    this.hud.announce('REDEPLOYED', 'good', 1.6);
+    this.hud.announce(`${this.world.map.name}  ·  REDEPLOYED`, 'good', 1.6);
   }
 
   #resetRun() {
@@ -240,6 +307,8 @@ export class Game {
 
     this.#buildTargets();
     this.drone.reset();
+    // マップに応じたスポーン高度（森は木の上から始める）
+    if (this.world.map.id === 'forest') this.drone.position.y = 96;
     this.rockets.reset();
     this.bullets.reset();
     this.effects.reset();
@@ -251,8 +320,11 @@ export class Game {
     this.hud.setThermal(false);
     this.hud.reset(this.targets);
 
-    // 初期位置と向き：都市中心方向を向いてスポーン
-    this.drone.yaw = Math.atan2(CONFIG.drone.spawn.x, CONFIG.drone.spawn.z);
+    // 初期位置と向き：マップ中心を向いてスポーン
+    this.drone.yaw = Math.atan2(this.drone.position.x, this.drone.position.z);
+    this.drone.pitch = -0.12;
+    this.drone.updateForward();
+    this.rig.reset();
     this.rig.update(1 / 60, this.drone);
   }
 
@@ -282,6 +354,7 @@ export class Game {
       timeUsed: used,
       accuracy: this.shotsFired > 0 ? (this.shotsHit / this.shotsFired) * 100 : 0,
       thermalUses: this.thermalUses,
+      mapName: `${this.world.map.name}`,
     };
   }
 
@@ -312,13 +385,23 @@ export class Game {
     this.postfx.render(dt, this.scene, this.camera, this.thermal);
   };
 
+  /** タイトルで選んだマップを背景に反映する */
+  previewMap(index) {
+    if (index === this.world.mapIndex) return;
+    this.loadMap(index);
+    this.titleSpin = 0;
+  }
+
   #updateTitle(dt) {
-    // タイトル用のゆっくりしたシネマティック
+    // タイトル用のゆっくりしたシネマティック（マップごとに寄り方を変える）
     this.titleSpin += dt * 0.055;
-    const r = 210;
+    const map = this.world.map;
+    const forest = map.id === 'forest';
+    const r = forest ? 150 : 210;
+    const h = forest ? 70 : 108;
     const t = this.titleSpin;
-    this.camera.position.set(Math.cos(t) * r, 108 + Math.sin(t * 0.7) * 16, Math.sin(t) * r);
-    this.camera.lookAt(0, 18, 0);
+    this.camera.position.set(Math.cos(t) * r, h + Math.sin(t * 0.7) * 16, Math.sin(t) * r);
+    this.camera.lookAt(0, forest ? 26 : 18, 0);
     this.camera.fov = 58;
     this.camera.updateProjectionMatrix();
     this.effects.update(dt);

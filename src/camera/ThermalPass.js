@@ -108,13 +108,19 @@ export class ThermalPass {
     const mat = new HeatMaterial(CONFIG.thermal.buildingHeat, 0x2a1a1a);
     this.coldMaterial = mat;
 
-    // 建物は InstancedMesh のまま描ける（マテリアルだけ差し替えたクローンを作る）
-    const buildings = world.buildings;
-    const coldBuildings = new THREE.InstancedMesh(buildings.geometry, mat, buildings.count);
-    coldBuildings.instanceMatrix = buildings.instanceMatrix;
-    coldBuildings.instanceColor = null;
-    coldBuildings.frustumCulled = false;
-    this.coldScene.add(coldBuildings);
+    // マップの置物（InstancedMesh の配列）を、マテリアルだけ差し替えたクローンで登録する。
+    // インスタンス行列を共有するのでメモリはほぼ増えない。
+    const list = Array.isArray(world.buildings) ? world.buildings : [world.buildings];
+    this.staticMeshes = [];
+    for (const source of list) {
+      if (!source || !source.count) continue;
+      const cold = new THREE.InstancedMesh(source.geometry, mat, source.count);
+      cold.instanceMatrix = source.instanceMatrix;
+      cold.instanceColor = null;
+      cold.frustumCulled = false;
+      this.coldScene.add(cold);
+      this.staticMeshes.push(cold);
+    }
 
     const groundMat = new HeatMaterial(CONFIG.thermal.groundHeat, 0x101010);
     const ground = new THREE.Mesh(world.ground.geometry, groundMat);
@@ -122,6 +128,7 @@ export class ThermalPass {
     ground.position.copy(world.ground.position);
     ground.frustumCulled = false;
     this.coldScene.add(ground);
+    this.staticMeshes.push(ground);
   }
 
   /**
@@ -170,6 +177,15 @@ export class ThermalPass {
     const entries = [{ mesh, material: mat, heat, base: heat, geometry: merged }];
     this.heatObjects.set(target.object, entries);
     return entries;
+  }
+
+  /** マップ切り替え時に静的な熱マスクを破棄して登録し直せるようにする */
+  clearStatic() {
+    for (const m of this.staticMeshes ?? []) {
+      this.coldScene.remove(m);
+      if (!m.isInstancedMesh) m.geometry?.dispose?.();
+    }
+    this.staticMeshes = [];
   }
 
   /** リスタート時に目標の熱源をすべて破棄する（メモリリーク防止） */

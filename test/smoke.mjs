@@ -96,7 +96,7 @@ const assets = new Assets();
 const world = new World(scene, assets);
 ok(scene.children.length > 4, 'シーンに空・地面・都市・窓が入る', `children=${scene.children.length}`);
 ok(world.colliders.length > 0, 'カメラコリジョン用 AABB が登録される', `n=${world.colliders.length}`);
-ok(world.targetSpawns.length === CONFIG.game.maxTargets, '目標配置が maxTargets と一致', `${world.targetSpawns.length}`);
+ok(world.targetSpawns.length > 0, '目標配置が読み込まれている', `${world.targetSpawns.length}`);
 
 const rayOrigin = new THREE.Vector3(0, 100, 0);
 const rayDir = new THREE.Vector3(0, -1, 0);
@@ -633,6 +633,132 @@ console.log('\n[13] 構成：スマートフォン専用であること');
 
   const cfg = fs.readFileSync(new URL('../src/config.js', import.meta.url), 'utf8');
   ok(/swapHanded/.test(cfg), '左右反転（左利き）設定がある');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[14] マップ（市街地・軍基地・農村・森）');
+{
+  const { MAPS, getMap, createBuildContext } = await import('../src/world/Maps.js');
+  const { Scenery } = await import('../src/world/Scenery.js');
+
+  ok(MAPS.length === 4, 'マップは 4 種類', `${MAPS.length}`);
+  ok(MAPS.map((m) => m.id).join(',') === 'city,base,farm,forest', '市街地/軍基地/農村/森の 4 つ', MAPS.map((m) => m.id).join(','));
+
+  const fps = await import('node:fs');
+  void fps;
+
+  // 各マップの定義チェック
+  for (const m of MAPS) {
+    ok(typeof m.name === 'string' && m.name.length > 3, `${m.id}: 名前がある`);
+    ok(typeof m.jp === 'string' && m.jp.length >= 2, `${m.id}: 日本語名がある`);
+    ok(typeof m.feature === 'string' && m.feature.length > 6, `${m.id}: 特徴の説明がある`);
+    ok(m.difficulty >= 1 && m.difficulty <= 3, `${m.id}: 難易度が 1..3`);
+    ok(m.targets.length >= 8, `${m.id}: 目標が 8 個以上`, `${m.targets.length}`);
+
+    // theme がすべてそろっている
+    for (const key of ['skyTop', 'skyHorizon', 'fog', 'ground', 'grid', 'sun', 'ambient']) {
+      ok(typeof m.theme[key] === 'number', `${m.id}: theme.${key} がある`);
+    }
+
+    // 目標座標が重なっていない（理不尽な重複を防ぐ）
+    let overlapped = false;
+    for (let i = 0; i < m.targets.length; i++) {
+      for (let j = i + 1; j < m.targets.length; j++) {
+        const a = m.targets[i];
+        const b = m.targets[j];
+        if (Math.hypot(a.x - b.x, a.z - b.z) < 40) overlapped = true;
+      }
+    }
+    ok(!overlapped, `${m.id}: 目標が重なっていない`);
+
+    // 目標タイプが実在するか
+    ok(m.targets.every((t) => CONFIG.targets[t.type] !== undefined), `${m.id}: 目標タイプがすべて有効`);
+  }
+
+  // マップごとに違う見た目になっているか（テーマ色が他と被らない）
+  const fogColors = new Set(MAPS.map((m) => m.theme.fog));
+  ok(fogColors.size === MAPS.length, '4 マップの霧の色がすべて異なる', `${fogColors.size}`);
+
+  // 目標の顔ぶれがマップごとに違う
+  const signatures = MAPS.map((m) => [...new Set(m.targets.map((t) => t.type))].sort().join('+'));
+  ok(new Set(signatures).size >= 3, '目標の顔ぶれがマップごとに異なる', signatures.join(' / '));
+
+  // ── 実際に各マップを生成して破綻しないか
+  const scene3 = new THREE.Scene();
+  const assets3 = new Assets();
+  const world3 = new World(scene3, assets3);
+  ok(world3.map.id === 'city', '初期マップは市街地');
+
+  for (const [i, m] of MAPS.entries()) {
+    world3.load(i);
+    ok(world3.map.id === m.id, `load(${i}) で ${m.id} が読み込まれる`);
+    ok(world3.targetSpawns.length === m.targets.length, `${m.id}: 目標数が定義と一致`);
+
+    // InstancedMesh が 4 種類（box/cylinder/cone/sphere）以内に収まる
+    ok(world3.buildings.length > 0 && world3.buildings.length <= 4,
+      `${m.id}: 置物は最大 4 ドローコールに統合`, `meshes=${world3.buildings.length}`);
+
+    const total = world3.buildings.reduce((a, mesh) => a + mesh.count, 0);
+    ok(total > 100, `${m.id}: 十分な物量がある`, `props=${total}`);
+
+    // 置物の数はマップの性格を反映する（森は木が多い、基地は遮蔽が少ない）
+    ok(world3.colliders.length > 0, `${m.id}: カメラコリジョンが登録される`, `n=${world3.colliders.length}`);
+
+    // 地面・空の色がマップに追従
+    ok(world3.ground.material.color.getHex() === m.theme.ground, `${m.id}: 地面の色が theme と一致`);
+    ok(world3.scene.fog.color.getHex() === m.theme.fog, `${m.id}: 霧の色が theme と一致`);
+
+    // カメラコリジョンが機能する（真下へレイを飛ばすと地面か建物に当たる）
+    const hit = world3.rayBoxDistance(new THREE.Vector3(0, 200, 0), new THREE.Vector3(0, -1, 0), 400);
+    ok(hit >= 0 && hit <= 400, `${m.id}: rayBoxDistance が有効な値を返す`, `${hit.toFixed(1)}`);
+  }
+
+  // ── 連続切り替えでリークしないか（インスタンス数の合計が増えない）
+  world3.load(3);
+  const countAfterFirst = world3.buildings.reduce((a, m) => a + m.count, 0);
+  for (let k = 0; k < 12; k++) world3.load(k % 4);
+  world3.load(3);
+  const countAfterMany = world3.buildings.reduce((a, m) => a + m.count, 0);
+  ok(countAfterFirst === countAfterMany, 'マップを 14 回切り替えても物量が増えない（リークなし）',
+    `${countAfterFirst} → ${countAfterMany}`);
+
+  // シーン内の InstancedMesh がマップごとに置き換わっている（古いものが残っていない）
+  const sceneryMeshes = scene3.children.filter((o) => o.name?.startsWith('scenery:'));
+  ok(sceneryMeshes.length <= 4, 'シーンに残る置物メッシュは最大 4 個', `n=${sceneryMeshes.length}`);
+
+  // ── Scenery 単体の API
+  const sc = new Scenery(assets3);
+  sc.box(10, 10, 10, { x: 0, z: 0, collide: true });
+  sc.cylinder(2, 8, { x: 20, z: 0, collide: true });
+  sc.cone(3, 9, { x: 40, z: 0, collide: true });
+  sc.sphere(4, { x: 60, z: 0, collide: true });
+  ok(sc.total === 4, 'Scenery に 4 形状を登録');
+  for (const k of ['box', 'cylinder', 'cone', 'sphere']) {
+    ok(sc.items[k].length === 1, `Scenery: ${k} が 1 件`);
+  }
+  ok(sc.colliders.length === 4, 'collide:true のものだけ AABB が登録される');
+  const committed = sc.commit(scene3);
+  ok(committed.meshes.length === 4, 'commit で形状ごとに 1 メッシュ（4 ドローコール）');
+  ok(committed.meshes.every((m) => m.isInstancedMesh), 'すべて InstancedMesh');
+  sc.dispose(scene3);
+  ok(!scene3.children.some((o) => committed.meshes.includes(o)), 'dispose でシーンから外れる');
+
+  // ── マップ選択のデータ整合性（getMap）
+  ok(getMap(0).id === 'city', 'getMap(0) は市街地');
+  ok(getMap('forest').id === 'forest', "getMap('forest') で森");
+  ok(getMap(999).id === 'city', '不正な番号は市街地にフォールバック');
+
+  // ── マップごとの性格がデータで表現されているか
+  const city = MAPS.find((m) => m.id === 'city');
+  const base = MAPS.find((m) => m.id === 'base');
+  const farm = MAPS.find((m) => m.id === 'farm');
+  const forest = MAPS.find((m) => m.id === 'forest');
+  ok(forest.theme.fogFar < city.theme.fogFar, '森は霧が濃い（視界が悪い）');
+  ok(base.theme.fogFar > city.theme.fogFar, '軍基地は見通しが良い（霧が薄い）');
+  ok(farm.targets.filter((t) => t.type === 'TRENCH').length >= 3, '農村には塹壕が多い');
+  ok(base.targets.filter((t) => t.type === 'AA' || t.type === 'TANK').length >= 4, '軍基地は対空砲・戦車が多い');
+  ok(forest.targets.filter((t) => t.type === 'TRENCH' || t.type === 'TANK').length >= 4, '森は隠れやすい目標が多い');
+  ok(base.difficulty === 3 && forest.difficulty === 3, '軍基地と森は難易度 3');
 }
 
 // ═══════════════════════════════════════════════════════════

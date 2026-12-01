@@ -71,6 +71,8 @@
           都市上空へ侵入し、レーダー施設・対空砲・補給拠点を破壊せよ。<br />
           全目標を 2 分 30 秒以内に潰せばミッション成功。
         </p>
+        <div id="mapList" class="maplist" role="listbox" aria-label="マップ選択"></div>
+
         <div class="keys">
           <div><span class="kicon">◐</span><span>左スティック … 移動（倒すほど速い）</span></div>
           <div><span class="kicon">◎</span><span>右スティック … 視線・照準</span></div>
@@ -79,7 +81,7 @@
           <div><span class="kicon">⤢</span><span>三人称 / FPV 切替</span></div>
           <div><span class="kicon">◎</span><span><b>CAM … NOR（通常）/ THR（サーマル）</b></span></div>
         </div>
-        <button id="startBtn" class="cta">TAP TO DEPLOY</button>
+        <button id="startBtn" class="cta">DEPLOY</button>
         <p class="hint">イヤホン推奨 ・ ⏸ でいつでも一時停止できます</p>
       </div>
     </div>
@@ -90,6 +92,7 @@
         <p class="eyebrow" id="resultEyebrow">MISSION</p>
         <h1 id="resultTitle">COMPLETE</h1>
         <div class="scoreboard">
+          <div class="line"><span class="k">MAP</span><span class="v" id="rsMap">—</span></div>
           <div class="line"><span class="k">SCORE</span><span class="v big" id="rsScore">0</span></div>
           <div class="line"><span class="k">DESTROYED</span><span class="v" id="rsKills">0</span></div>
           <div class="line"><span class="k">TIME</span><span class="v" id="rsTime">0:00</span></div>
@@ -97,6 +100,7 @@
           <div class="line"><span class="k">THERMAL USES</span><span class="v" id="rsThr">0</span></div>
         </div>
         <button id="retryBtn" class="cta">RETRY</button>
+        <button id="changeMapBtn" class="cta ghost">CHANGE MAP</button>
       </div>
     </div>
 
@@ -105,6 +109,7 @@
       <div class="inner">
         <h1>PAUSED</h1>
         <p class="hint">タップで再開</p>
+        <button id="pauseMapBtn" class="cta ghost" type="button">CHANGE MAP</button>
       </div>
     </div>
 
