@@ -1381,6 +1381,144 @@ console.log('\n[24] 地形が途中から消えない（共有ジオメトリの
 }
 
 // ═══════════════════════════════════════════════════════════
+console.log('\n[25] サーマル使用後に地形が消えない（パレット輝度と再入）');
+{
+  const { CONFIG } = await import('../src/config.js');
+  const { Assets } = await import('../src/core/Assets.js');
+  const { World } = await import('../src/world/World.js');
+  const { ThermalPass } = await import('../src/camera/ThermalPass.js');
+
+  // ── 地形が「白飛び」しないこと。
+  // 熱マスクの値を PostFX のシェーダと同じ手順で CPU 計算し、輝度を確かめる。
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const mix3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const aces = (x) => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  const srgb = (x) => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2);
+
+  const t = CONFIG.thermal;
+  const tint = [t.tint.r, t.tint.g, t.tint.b];
+  const mid = [t.hotLow.r, t.hotLow.g, t.hotLow.b];
+  const hotC = [t.hotHigh.r, t.hotHigh.g, t.hotHigh.b];
+  const palette = (h) => mix3(mix3(tint, mid, smoothstep(0.02, 0.55, h)), hotC, smoothstep(0.5, 1.0, h));
+
+  /** シェーダの合成手順を再現して 0..1 の輝度を返す */
+  const luminance = (h) => {
+    let thr = palette(h);
+    const terrain = smoothstep(0.0, 0.28, h);
+    thr = thr.map((v) => v * (0.92 + 0.08 * terrain));
+    const hot = smoothstep(0.35, 1.0, h);
+    thr = mix3(thr, hotC, hot * 0.85);
+    const out = thr.map((v) => srgb(aces(v)));
+    return 0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2];
+  };
+
+  const groundLum = luminance(CONFIG.thermal.groundHeat);
+  const houseLum = luminance(CONFIG.targets.HOUSE.heat);
+  const tankLum = luminance(CONFIG.targets.TANK.heat);
+
+  ok(groundLum < 0.45, '地面が白飛びしない（輝度 < 0.45）', `${groundLum.toFixed(2)}`);
+  ok(tankLum > groundLum + 0.4, '熱源（戦車）が地面より十分明るい', `${tankLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(houseLum > groundLum + 0.1, '民家の熱が地面と区別できる', `${houseLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(groundLum > 0.15, '地面が真っ黒に潰れない（形が読める）', `${groundLum.toFixed(2)}`);
+
+  // ── 熱マスクの再入（clearStatic を挟まない registerStatic）で残留しない
+  const scene = new THREE.Scene();
+  const assets = new Assets();
+  const world = new World(scene, assets);
+  const stub = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {},
+    getClearColor(c) { return c; }, getClearAlpha() { return 1; }, clear() {}, render() {}, autoClear: true,
+  };
+  const thermal = new ThermalPass(stub);
+  thermal.registerStatic(world);
+  const first = thermal.coldScene.children.length;
+  thermal.registerStatic(world);
+  ok(thermal.coldScene.children.length === first, '再登録しても熱マスクのシーンが増殖しない',
+    `${first} → ${thermal.coldScene.children.length}`);
+
+  for (let i = 0; i < 5; i++) {
+    thermal.registerStatic(world);
+    thermal.clearStatic();
+    thermal.registerStatic(world);
+  }
+  ok(thermal.coldScene.children.length === first, '再入を繰り返しても残留しない');
+  ok(thermal.coldScene.children.every((c) => c.isMesh || c.isInstancedMesh), '冷たいシーンに余計なものが残らない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
+console.log('\n[25] サーマル使用後に地形が消えない（パレット輝度と再入）');
+{
+  const { CONFIG } = await import('../src/config.js');
+  const { Assets } = await import('../src/core/Assets.js');
+  const { World } = await import('../src/world/World.js');
+  const { ThermalPass } = await import('../src/camera/ThermalPass.js');
+
+  // ── 地形が「白飛び」しないこと。
+  // 熱マスクの値を PostFX のシェーダと同じ手順で CPU 計算し、輝度を確かめる。
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const mix3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const aces = (x) => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  const srgb = (x) => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2);
+
+  const t = CONFIG.thermal;
+  const tint = [t.tint.r, t.tint.g, t.tint.b];
+  const mid = [t.hotLow.r, t.hotLow.g, t.hotLow.b];
+  const hotC = [t.hotHigh.r, t.hotHigh.g, t.hotHigh.b];
+  const palette = (h) => mix3(mix3(tint, mid, smoothstep(0.02, 0.55, h)), hotC, smoothstep(0.5, 1.0, h));
+
+  /** シェーダの合成手順を再現して 0..1 の輝度を返す */
+  const luminance = (h) => {
+    let thr = palette(h);
+    const terrain = smoothstep(0.0, 0.28, h);
+    thr = thr.map((v) => v * (0.92 + 0.08 * terrain));
+    const hot = smoothstep(0.35, 1.0, h);
+    thr = mix3(thr, hotC, hot * 0.85);
+    const out = thr.map((v) => srgb(aces(v)));
+    return 0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2];
+  };
+
+  const groundLum = luminance(CONFIG.thermal.groundHeat);
+  const houseLum = luminance(CONFIG.targets.HOUSE.heat);
+  const tankLum = luminance(CONFIG.targets.TANK.heat);
+
+  ok(groundLum < 0.45, '地面が白飛びしない（輝度 < 0.45）', `${groundLum.toFixed(2)}`);
+  ok(tankLum > groundLum + 0.4, '熱源（戦車）が地面より十分明るい', `${tankLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(houseLum > groundLum + 0.1, '民家の熱が地面と区別できる', `${houseLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(groundLum > 0.15, '地面が真っ黒に潰れない（形が読める）', `${groundLum.toFixed(2)}`);
+
+  // ── 熱マスクの再入（clearStatic を挟まない registerStatic）で残留しない
+  const scene = new THREE.Scene();
+  const assets = new Assets();
+  const world = new World(scene, assets);
+  const stub = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {},
+    getClearColor(c) { return c; }, getClearAlpha() { return 1; }, clear() {}, render() {}, autoClear: true,
+  };
+  const thermal = new ThermalPass(stub);
+  thermal.registerStatic(world);
+  const first = thermal.coldScene.children.length;
+  thermal.registerStatic(world);
+  ok(thermal.coldScene.children.length === first, '再登録しても熱マスクのシーンが増殖しない',
+    `${first} → ${thermal.coldScene.children.length}`);
+
+  for (let i = 0; i < 5; i++) {
+    thermal.registerStatic(world);
+    thermal.clearStatic();
+    thermal.registerStatic(world);
+  }
+  ok(thermal.coldScene.children.length === first, '再入を繰り返しても残留しない');
+  ok(thermal.coldScene.children.every((c) => c.isMesh || c.isInstancedMesh), '冷たいシーンに余計なものが残らない');
+}
+
+// ═══════════════════════════════════════════════════════════
 console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
 console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');
 
@@ -1442,6 +1580,144 @@ console.log('\n[24] 地形が途中から消えない（共有ジオメトリの
   // サーマルは専用ジオメトリを持つ（本編と共有しない）
   const coldGround = thermal.staticMeshes.at(-1);
   ok(coldGround.geometry !== world.ground.geometry, '熱マスクの地面は専用ジオメトリ');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[25] サーマル使用後に地形が消えない（パレット輝度と再入）');
+{
+  const { CONFIG } = await import('../src/config.js');
+  const { Assets } = await import('../src/core/Assets.js');
+  const { World } = await import('../src/world/World.js');
+  const { ThermalPass } = await import('../src/camera/ThermalPass.js');
+
+  // ── 地形が「白飛び」しないこと。
+  // 熱マスクの値を PostFX のシェーダと同じ手順で CPU 計算し、輝度を確かめる。
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const mix3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const aces = (x) => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  const srgb = (x) => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2);
+
+  const t = CONFIG.thermal;
+  const tint = [t.tint.r, t.tint.g, t.tint.b];
+  const mid = [t.hotLow.r, t.hotLow.g, t.hotLow.b];
+  const hotC = [t.hotHigh.r, t.hotHigh.g, t.hotHigh.b];
+  const palette = (h) => mix3(mix3(tint, mid, smoothstep(0.02, 0.55, h)), hotC, smoothstep(0.5, 1.0, h));
+
+  /** シェーダの合成手順を再現して 0..1 の輝度を返す */
+  const luminance = (h) => {
+    let thr = palette(h);
+    const terrain = smoothstep(0.0, 0.28, h);
+    thr = thr.map((v) => v * (0.92 + 0.08 * terrain));
+    const hot = smoothstep(0.35, 1.0, h);
+    thr = mix3(thr, hotC, hot * 0.85);
+    const out = thr.map((v) => srgb(aces(v)));
+    return 0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2];
+  };
+
+  const groundLum = luminance(CONFIG.thermal.groundHeat);
+  const houseLum = luminance(CONFIG.targets.HOUSE.heat);
+  const tankLum = luminance(CONFIG.targets.TANK.heat);
+
+  ok(groundLum < 0.45, '地面が白飛びしない（輝度 < 0.45）', `${groundLum.toFixed(2)}`);
+  ok(tankLum > groundLum + 0.4, '熱源（戦車）が地面より十分明るい', `${tankLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(houseLum > groundLum + 0.1, '民家の熱が地面と区別できる', `${houseLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(groundLum > 0.15, '地面が真っ黒に潰れない（形が読める）', `${groundLum.toFixed(2)}`);
+
+  // ── 熱マスクの再入（clearStatic を挟まない registerStatic）で残留しない
+  const scene = new THREE.Scene();
+  const assets = new Assets();
+  const world = new World(scene, assets);
+  const stub = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {},
+    getClearColor(c) { return c; }, getClearAlpha() { return 1; }, clear() {}, render() {}, autoClear: true,
+  };
+  const thermal = new ThermalPass(stub);
+  thermal.registerStatic(world);
+  const first = thermal.coldScene.children.length;
+  thermal.registerStatic(world);
+  ok(thermal.coldScene.children.length === first, '再登録しても熱マスクのシーンが増殖しない',
+    `${first} → ${thermal.coldScene.children.length}`);
+
+  for (let i = 0; i < 5; i++) {
+    thermal.registerStatic(world);
+    thermal.clearStatic();
+    thermal.registerStatic(world);
+  }
+  ok(thermal.coldScene.children.length === first, '再入を繰り返しても残留しない');
+  ok(thermal.coldScene.children.every((c) => c.isMesh || c.isInstancedMesh), '冷たいシーンに余計なものが残らない');
+}
+
+// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
+console.log('\n[21] 実機準拠：セーブデータの移行（旧機体名）');// ═══════════════════════════════════════════════════════════
+console.log('\n[25] サーマル使用後に地形が消えない（パレット輝度と再入）');
+{
+  const { CONFIG } = await import('../src/config.js');
+  const { Assets } = await import('../src/core/Assets.js');
+  const { World } = await import('../src/world/World.js');
+  const { ThermalPass } = await import('../src/camera/ThermalPass.js');
+
+  // ── 地形が「白飛び」しないこと。
+  // 熱マスクの値を PostFX のシェーダと同じ手順で CPU 計算し、輝度を確かめる。
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const mix3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const aces = (x) => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  const srgb = (x) => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2);
+
+  const t = CONFIG.thermal;
+  const tint = [t.tint.r, t.tint.g, t.tint.b];
+  const mid = [t.hotLow.r, t.hotLow.g, t.hotLow.b];
+  const hotC = [t.hotHigh.r, t.hotHigh.g, t.hotHigh.b];
+  const palette = (h) => mix3(mix3(tint, mid, smoothstep(0.02, 0.55, h)), hotC, smoothstep(0.5, 1.0, h));
+
+  /** シェーダの合成手順を再現して 0..1 の輝度を返す */
+  const luminance = (h) => {
+    let thr = palette(h);
+    const terrain = smoothstep(0.0, 0.28, h);
+    thr = thr.map((v) => v * (0.92 + 0.08 * terrain));
+    const hot = smoothstep(0.35, 1.0, h);
+    thr = mix3(thr, hotC, hot * 0.85);
+    const out = thr.map((v) => srgb(aces(v)));
+    return 0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2];
+  };
+
+  const groundLum = luminance(CONFIG.thermal.groundHeat);
+  const houseLum = luminance(CONFIG.targets.HOUSE.heat);
+  const tankLum = luminance(CONFIG.targets.TANK.heat);
+
+  ok(groundLum < 0.45, '地面が白飛びしない（輝度 < 0.45）', `${groundLum.toFixed(2)}`);
+  ok(tankLum > groundLum + 0.4, '熱源（戦車）が地面より十分明るい', `${tankLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(houseLum > groundLum + 0.1, '民家の熱が地面と区別できる', `${houseLum.toFixed(2)} > ${groundLum.toFixed(2)}`);
+  ok(groundLum > 0.15, '地面が真っ黒に潰れない（形が読める）', `${groundLum.toFixed(2)}`);
+
+  // ── 熱マスクの再入（clearStatic を挟まない registerStatic）で残留しない
+  const scene = new THREE.Scene();
+  const assets = new Assets();
+  const world = new World(scene, assets);
+  const stub = {
+    setRenderTarget() {}, getRenderTarget() { return null; }, setClearColor() {},
+    getClearColor(c) { return c; }, getClearAlpha() { return 1; }, clear() {}, render() {}, autoClear: true,
+  };
+  const thermal = new ThermalPass(stub);
+  thermal.registerStatic(world);
+  const first = thermal.coldScene.children.length;
+  thermal.registerStatic(world);
+  ok(thermal.coldScene.children.length === first, '再登録しても熱マスクのシーンが増殖しない',
+    `${first} → ${thermal.coldScene.children.length}`);
+
+  for (let i = 0; i < 5; i++) {
+    thermal.registerStatic(world);
+    thermal.clearStatic();
+    thermal.registerStatic(world);
+  }
+  ok(thermal.coldScene.children.length === first, '再入を繰り返しても残留しない');
+  ok(thermal.coldScene.children.every((c) => c.isMesh || c.isInstancedMesh), '冷たいシーンに余計なものが残らない');
 }
 
 // ═══════════════════════════════════════════════════════════

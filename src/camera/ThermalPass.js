@@ -115,14 +115,14 @@ export class ThermalPass {
    * dispose すると通常描画まで壊れるため、破棄は Assets 側（dispose）だけに任せる。
    */
   registerStatic(world) {
+    // ★再入しても壊れないようにする（設計書 §15.5）。
+    // 以前は呼ぶたびに coldScene へ追加していたため、clearStatic を挟まずに
+    // 2 回呼ばれると熱マスクの地面が二重に残り、サーマル後に地形が重なって見えた。
+    this.clearStatic();
+
     const mat = new HeatMaterial(CONFIG.thermal.buildingHeat, 0x2a1a1a);
     this.coldMaterial = mat;
-    // 前回のマテリアルは専用インスタンスなので確実に解放する（ジオメトリは共有なので触らない）
-    const prev = this.staticMaterial;
-    if (prev && prev !== mat) prev.dispose();
     this.staticMaterial = mat;
-    // 地面の熱マスクは専用ジオメトリ（起伏を焼き込むため複製する）
-    this.groundMaterial?.dispose?.();
 
     // マップの置物（InstancedMesh の配列）を、マテリアルだけ差し替えたクローンで登録する。
     // インスタンス行列を共有するのでメモリはほぼ増えない。
@@ -143,7 +143,6 @@ export class ThermalPass {
     this.groundMaterial = groundMat;
     // 地面は熱マスク用に**専用のジオメトリ**を持つ。
     // （本編の ground は Assets キャッシュで共有しているため）
-    this.groundGeometry?.dispose?.();
     const gg = world.ground.geometry.clone();
     this.groundGeometry = gg;
     const ground = new THREE.Mesh(gg, groundMat);
@@ -218,6 +217,10 @@ export class ThermalPass {
       this.coldScene.remove(m);
     }
     this.staticMeshes = [];
+    // coldScene に残骸があれば掃除する（古いバージョンで登録された分の保険）
+    for (const child of [...this.coldScene.children]) {
+      if (child.isInstancedMesh) this.coldScene.remove(child);
+    }
     // 熱マスク専用の地面ジオメトリ／マテリアルはここで解放
     this.groundGeometry?.dispose?.();
     this.groundGeometry = null;
